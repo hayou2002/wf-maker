@@ -49,6 +49,7 @@ wf-<名字>/
 ```bash
 py -3 scripts/wf.py roots                 # 探测技能目录
 py -3 scripts/wf.py scan --match "设计 图标"   # 按关键词粗筛本机技能
+py -3 scripts/wf.py scan --match "视频 字幕" --deep # 连正文一起搜,找描述里没写的用法
 py -3 scripts/wf.py new wf-xxx --title "标题"
 py -3 scripts/wf.py new wf-xxx --with-sops   # 需要场景 SOP 时才加
 py -3 scripts/wf.py link wf-xxx oil-plan --uses "阶段 2:定档"
@@ -56,6 +57,7 @@ py -3 scripts/wf.py link wf-xxx oil-delegate --config "委派给哪个 CLI" --co
 py -3 scripts/wf.py bundle wf-xxx 自建技能 --uses "阶段 3"
 py -3 scripts/wf.py route --write <全局 AGENTS.md>   # 只写「场景 → 工作流」
 py -3 scripts/wf.py check                 # 漂移检查 + 大纲缺项
+py -3 scripts/wf.py check wf-xxx --strict  # 阶段缺判据/停点也算阻断
 py -3 scripts/wf.py validate wf-xxx       # 结构静态校验
 py -3 scripts/wf.py links oil-plan        # 反查:谁在用它
 py -3 scripts/wf.py snapshot / bump       # 改前存档、改后升版本

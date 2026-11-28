@@ -488,6 +488,34 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
                 f"排除 {len(bundle.get('excluded', []))} 个凭据文件，"
                 f"改写 {bundle.get('rewrites', 0)} 处本机绝对路径"
             )
+    system = data.get("system") or []
+    if system:
+        lines += [
+            "",
+            "## 系统依赖",
+            "",
+            "| 依赖 | 用途 | 安装 / 检查 |",
+            "| --- | --- | --- |",
+        ]
+        for item in system:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "")).strip()
+            if not name:
+                continue
+            purpose = str(item.get("purpose", "")).strip()
+            install = str(item.get("install", "")).strip()
+            check = str(item.get("check", "")).strip()
+            detail = "；".join(
+                part
+                for part in (
+                    f"安装：{install}" if install else "",
+                    f"检查：{check}" if check else "",
+                )
+                if part
+            )
+            lines.append(f"| {name} | {purpose} | {detail} |")
+            plan.append(f"{name}: {install or check}")
     configured = []
     if data.get("config"):
         configured.append(
@@ -563,8 +591,12 @@ def cmd_roots(args) -> int:
 
 def cmd_scan(args) -> int:
     records = scan_skills()
-    if args.match:
-        keywords = [word for word in args.match.lower().split() if word]
+    keywords = [word for word in (args.match or "").lower().split() if word]
+    deep = bool(args.deep)
+    if deep and not keywords:
+        raise SystemExit("--deep 要和 --match 一起用，例如：scan --match \"改价 上架\" --deep")
+    found_by_path: dict[str, list[dict]] = {}
+    if keywords and not deep:
         records = [
             item
             for item in records
@@ -573,8 +605,21 @@ def cmd_scan(args) -> int:
                 for word in keywords
             )
         ]
+    elif keywords:
+        hits = []
+        for item in records:
+            found = search_skill_text(Path(item["path"]), keywords)
+            if found:
+                found_by_path[item["path"]] = found
+                hits.append((len(found), item, found))
+        hits.sort(key=lambda row: (-row[0], row[1]["name"]))
+        records = [row[1] for row in hits]
     if args.json:
-        print(json.dumps(records, ensure_ascii=False, indent=2))
+        payload = [
+            {**item, "hits": found_by_path.get(item["path"], [])} if deep else item
+            for item in records
+        ]
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
     if not records:
         print("没有匹配的技能。")
@@ -583,8 +628,53 @@ def cmd_scan(args) -> int:
     for item in records:
         source = item["source"].get("label", "")
         print(f"{item['name']:<{width}}  {item['root']:<8} [{source}]  {item['description'][:60]}")
+        if keywords and deep:
+            for hit in found_by_path.get(item["path"], [])[:3]:
+                print(f"{'':<{width}}    {hit['file']}: {hit['snippet']}")
     print(f"\n共 {len(records)} 个。")
     return 0
+
+
+def search_skill_text(skill_dir: Path, keywords: list[str], cap_kb: int = 400) -> list[dict]:
+    """按关键词搜技能文件夹里的全部文本，返回命中的文件与上下文。
+
+    只看名字和描述会漏掉「能力写在正文里」的技能，所以深搜必须读文件。
+    单个技能最多读 cap_kb，避免大技能把扫描拖成分钟级。
+    """
+    found: list[dict] = []
+    budget = cap_kb * 1024
+    used = 0
+    for path, rel in iter_files(skill_dir):
+        if used >= budget:
+            break
+        if not is_text_file(path) or is_credential(rel):
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > budget - used:
+            continue
+        text = read_text(path)
+        if text is None:
+            continue
+        used += size
+        low = text.lower()
+        matched = [word for word in keywords if word in low]
+        if not matched:
+            continue
+        found.append({"file": rel.as_posix(), "matched": matched, "snippet": snippet_of(text, matched[0])})
+    return found
+
+
+def snippet_of(text: str, word: str, width: int = 36) -> str:
+    index = text.lower().find(word)
+    if index < 0:
+        return ""
+    start = max(0, index - width)
+    end = min(len(text), index + len(word) + width)
+    snippet = re.sub(r"\s+", " ", text[start:end]).strip()
+    return ("…" if start > 0 else "") + snippet + ("…" if end < len(text) else "")
 
 
 def slug_title(name: str) -> str:
@@ -688,14 +778,21 @@ TODO：写清哪些场景整段按这里走，以及单个细分任务直接找�
 def new_playbook(title: str) -> str:
     return f"""# {title} · 详细步骤
 
-先写大纲，再逐段填细节。每段写清：目标、输入、步骤、判据、失败时怎么办。
+先写大纲，再逐段填细节。每段写清：目标、接手、步骤、交出、判据、停点、失败时怎么办。
+
+接手和交出写「手上已经有什么 → 这一步交出什么」，判据写「做到什么程度算完」，
+停点写「哪一步必须等用户确认」。缺了判据，AI 会自己脑补算不算做完；
+缺了停点，该问的地方会直接往下跑。
 
 ## 1. TODO
 
 TODO：这一段的目标。
 
+- 接手：TODO（用户或上一步已经有什么）
 - 步骤：
-- 判据：
+- 交出：TODO（这一段产出什么，下一步能直接用）
+- 判据：TODO（做到什么程度算完）
+- 停点：TODO（要不要等用户确认；不用就写「无」）
 """
 
 
@@ -1214,6 +1311,10 @@ def cmd_check(args) -> int:
                 notes.append("[大纲] SKILL.md 里还没写清触发场景与边界。")
             if not (wf_dir / "references" / "environment.md").is_file():
                 notes.append("[大纲] 还没有环境清单，跑 `wf.py env`。")
+        stage_notes, stage_gaps = check_stages(wf_dir)
+        if args.strict:
+            notes.extend(stage_notes)
+            blocking += stage_gaps
         notes.extend(check_sops(wf_dir))
         reports.append((data["workflow"], notes))
     if args.json:
@@ -1227,6 +1328,54 @@ def cmd_check(args) -> int:
         for note in notes:
             print(f"  {note}")
     return 1 if blocking else 0
+
+
+STAGE_HEADING_RE = re.compile(r"(?m)^## ")
+STAGE_NUMBER_RE = re.compile(r"^(?:\d+(?:\.\d+)?[\.、\s]|阶段\s*\d+|(?:车道|支线)\s*[①-⑩0-9])")
+JUDGE_RE = re.compile(
+    r"判据|完成标准|验收|怎么算好|做到什么程度|算可以交付|可以交付|检查样本|检查表|"
+    r"逐项检查|复核|自审|是否(?:完整|一致|正确|对得上)|通过标准"
+)
+OUTPUT_RE = re.compile(r"产出|交出|产物|输出|交付")
+ASK_RE = re.compile(r"等用户确认|先问用户|问用户|等确认|用户点头")
+STOP_RE = re.compile(r"停点|停止点|停下|等用户确认|等确认")
+STAGE_SKIP_RE = re.compile(r"名词|目录|工具|进度|背景|取舍|原则|说明|实际情况|底座|下一步|开发约定")
+
+
+def iter_stages(playbook_text: str):
+    """按二级标题切出编号阶段；名词速查、目录这类非阶段小节跳过。"""
+    for block in STAGE_HEADING_RE.split(playbook_text):
+        if not STAGE_NUMBER_RE.match(block):
+            continue
+        title = block.splitlines()[0].strip() if block.splitlines() else ""
+        if STAGE_SKIP_RE.search(title):
+            continue
+        yield title, block
+
+
+def check_stages(wf_dir: Path) -> tuple[list[str], int]:
+    """每个阶段至少要有一句判据；会等用户的地方要写停点。
+
+    判据缺了，AI 只能自己脑补「算不算做完」；停点缺了，该问的地方会直接往下跑。
+    只在 check --strict 时启用，避免给已有工作流制造日常噪音。
+    """
+    playbook = wf_dir / "references" / "playbook.md"
+    text = read_text(playbook)
+    if text is None:
+        return [], 0
+    notes: list[str] = []
+    gaps = 0
+    for title, block in iter_stages(text):
+        missing = []
+        if not JUDGE_RE.search(block) and not OUTPUT_RE.search(block):
+            missing.append("判据")
+        if ASK_RE.search(block) and not STOP_RE.search(block):
+            missing.append("停点")
+        if not missing:
+            continue
+        gaps += 1
+        notes.append(f"[阶段] 「{title}」缺{'、'.join(missing)}：判据写做到什么程度算完，停点写哪一步停下等确认。")
+    return notes, gaps
 
 
 def describe_diff(changed: list[str], removed: list[str], added: list[str]) -> str:
@@ -1468,6 +1617,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     scan = sub.add_parser("scan", help="列出本机技能及其来源")
     scan.add_argument("--match", help="按名字或描述粗筛")
+    scan.add_argument(
+        "--deep",
+        action="store_true",
+        help="连技能正文和 references 一起搜，找出描述里没写的用法（较慢）",
+    )
     scan.set_defaults(func=cmd_scan)
 
     new = sub.add_parser("new", help="新建工作流骨架（默认 draft）")
@@ -1538,6 +1692,11 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("check", help="漂移检查与大纲缺项")
     check.add_argument("workflow", nargs="?", help="不填则检查全部工作流")
     check.add_argument("--agent", default="codex")
+    check.add_argument(
+        "--strict",
+        action="store_true",
+        help="把阶段缺判据/停点也列为阻断项",
+    )
     check.set_defaults(func=cmd_check)
 
     links = sub.add_parser("links", help="反查某个技能被哪些工作流引用")

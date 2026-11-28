@@ -34,6 +34,17 @@ wf-<名字>/
 
 不写：具体命令与参数（进 `playbook.md`）、密钥值、单次任务的过程、修改记录。
 
+`playbook.md` 的每个阶段按同一张骨架写，缺哪一项就在那里留 `TODO`，不要省略：
+
+| 字段 | 写什么 | 为什么必须有 |
+| --- | --- | --- |
+| 接手 | 用户或上一步已经有什么 | 没有它，工作流会重复做上一步的活 |
+| 交出 | 这一段产出什么，下一步能直接用 | 没有它，下一步不知道从哪开始 |
+| 判据 | 做到什么程度算完 | 没有它，AI 只能自己决定算不算做完 |
+| 停点 | 哪一步必须等用户确认；没有就写「无」 | 没有它，该问的地方会直接往下跑 |
+
+`check --strict` 按这四项里的判据和停点逐个阶段检查；缺了会点名，不会替你补写。
+
 ## 写给不懂的人
 
 工作流的读者常常不是专业开发者。借 oil-plan 的三条「不写」：
@@ -177,6 +188,14 @@ wf-<名字>/
   "created": "2026-01-01",
   "updated": "2026-01-01",
   "env_digest": "…",
+  "system": [
+    {
+      "name": "LibreOffice",
+      "purpose": "PPTX 逐页渲染与双端视觉核验",
+      "install": "winget install --id TheDocumentFoundation.LibreOffice -e",
+      "check": "soffice --version"
+    }
+  ],
   "sources": [
     {
       "name": "oil-plan",
@@ -204,6 +223,7 @@ wf-<名字>/
 手工改 `sources.json` 后跑一次 `wf.py env` 刷新清单。
 
 - `route`:一句场景关键词,`wf.py route` 用它生成全局 `AGENTS.md` 的「场景 → 工作流」列表。不写长描述。
+- `system`:不是技能、但流程离不开的本机依赖。每项写 `name` / `purpose` / `install` / `check`;`wf.py env` 会生成「系统依赖」表,刷新环境清单时不会丢。没有系统依赖就不写这个字段。
 - `config` / `config_where` / `config_status`:需要用户本人配置的事项、记在哪、是否已完成。`config_status` 只写 `needs-setup` 或 `done`;结果写进工作流 `habits.md`、本机偏好或项目 `AGENTS.md`,不改上游技能文件。
 
 - 工作流级的同类字段放在 `sources.json` 顶层,用 `wf.py config <工作流> --needs "..." --where "..."` 登记;环境清单里渲染成 `(工作流)` 一行。
