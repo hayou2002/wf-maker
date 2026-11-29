@@ -170,13 +170,35 @@ def parse_frontmatter(text: str) -> dict[str, str]:
 
 
 def skill_version(path: Path) -> str:
-    """读取 SKILL.md 里 metadata.version 的值。"""
+    """读取 SKILL.md 里 metadata.version 的值。
+
+    只扫描 frontmatter，按行缩进定位 metadata 块，不做跨行正则匹配。
+    旧实现用 `(?:[ \\t]+.*\\n)*?` 配合 DOTALL 回溯，遇到几百 KB 的 SKILL.md
+    会指数级膨胀（hana-app-creator 的 147 KB 文件直接卡死），这里改成线性扫描。
+    """
     text = read_text(path / "SKILL.md") or ""
-    match = re.search(
-        r"(?ms)^metadata:\s*\n(?:[ \t]+.*\n)*?[ \t]+version:\s*[\"']?([^\"'\n]+)",
-        text,
-    )
-    return match.group(1).strip() if match else ""
+    if not text.startswith("---"):
+        return ""
+    end = text.find("\n---", 3)
+    if end == -1:
+        return ""
+
+    in_metadata = False
+    for line in text[3:end].splitlines():
+        stripped = line.strip()
+        if not in_metadata:
+            if stripped == "metadata:":
+                in_metadata = True
+            continue
+        # metadata 块到第一个顶格字段结束。
+        if line and not line[0].isspace():
+            break
+        if stripped.startswith("version:"):
+            value = stripped[len("version:") :].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            return value.strip()
+    return ""
 
 
 def read_text(path: Path) -> str | None:

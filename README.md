@@ -61,6 +61,7 @@ py -3 scripts/wf.py check wf-xxx --strict  # 阶段缺判据/停点也算阻断
 py -3 scripts/wf.py validate wf-xxx       # 结构静态校验
 py -3 scripts/wf.py links oil-plan        # 反查:谁在用它
 py -3 scripts/wf.py snapshot / bump       # 改前存档、改后升版本
+py -3 -m unittest discover -s scripts -p "test_*.py"   # 回归测试
 ```
 
 全部子命令都支持 `--json`。
