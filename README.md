@@ -80,6 +80,7 @@ npx skills add hayou2002/wf-maker
 
 ## 同系列
 
+- [wf-hana-app](https://github.com/hayou2002/wf-hana-app):Hana 扩展应用开发,从想法到上架
 - [wf-github-ops](https://github.com/hayou2002/wf-github-ops):本地 Git 整理与 GitHub 上传
 - [wf-design](https://github.com/hayou2002/wf-design):网页、界面、交互与视觉设计
 - [wf-vibecode](https://github.com/hayou2002/wf-vibecode):日常 Vibe Coding
