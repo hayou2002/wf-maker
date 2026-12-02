@@ -58,6 +58,7 @@ py -3 scripts/wf.py script attach wf-xxx --skill kdocs --entry scripts/xxx.py --
 py -3 scripts/wf.py link wf-xxx oil-plan --uses "阶段 2:定档"
 py -3 scripts/wf.py link wf-xxx oil-delegate --config "委派给哪个 CLI" --config-where "~/.oil-dev/preferences.md"
 py -3 scripts/wf.py bundle wf-xxx 自建技能 --uses "阶段 3"
+py -3 scripts/wf.py bundle wf-xxx 有仓库但确需快照 --snapshot  # 例外,须显式确认
 py -3 scripts/wf.py route --write <全局 AGENTS.md>   # 只写「场景 → 工作流」
 py -3 scripts/wf.py check                 # 漂移检查 + 大纲缺项
 py -3 scripts/wf.py check wf-xxx --strict  # 阶段缺判据/停点也算阻断

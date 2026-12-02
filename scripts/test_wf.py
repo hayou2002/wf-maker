@@ -96,5 +96,61 @@ class SkillVersionTest(unittest.TestCase):
         self.assertLess(elapsed, 0.5, f"took {elapsed:.2f}s, likely backtracking again")
 
 
+class BundleSourceGuardTest(unittest.TestCase):
+    def test_github_source_is_rejected(self):
+        record = {
+            "name": "oil-plan",
+            "source": {"kind": "github", "repo": "oil-oil/oil-dev-skills"},
+        }
+        error = wf.bundle_guard_error(record, snapshot=False)
+        self.assertIn("oil-oil/oil-dev-skills", error)
+        self.assertIn("--snapshot", error)
+
+    def test_snapshot_allows_github_source(self):
+        record = {
+            "name": "oil-plan",
+            "source": {"kind": "github", "repo": "oil-oil/oil-dev-skills"},
+        }
+        self.assertEqual(wf.bundle_guard_error(record, snapshot=True), "")
+
+    def test_local_source_is_allowed(self):
+        record = {"name": "local-tool", "source": {"kind": "local"}}
+        self.assertEqual(wf.bundle_guard_error(record, snapshot=False), "")
+
+    def test_check_flags_bundled_github_entry(self):
+        entry = {
+            "name": "oil-plan",
+            "mode": "bundle",
+            "source": {"kind": "github", "repo": "oil-oil/oil-dev-skills"},
+        }
+        self.assertIn("却内置", wf.entry_bundle_problem(entry))
+
+    def test_check_flags_custom_vendor_entry(self):
+        entry = {
+            "name": "dsh-plugin-authoring",
+            "mode": "inline",
+            "source": {"kind": "github", "repo": "DEVbyQIN/dsh-plugin-kit"},
+            "vendor": {"dir": "vendor/dsh-plugin-authoring"},
+        }
+        self.assertIn("却内置", wf.entry_bundle_problem(entry))
+
+    def test_check_accepts_explicit_snapshot(self):
+        entry = {
+            "name": "oil-plan",
+            "mode": "bundle",
+            "source": {"kind": "github", "repo": "oil-oil/oil-dev-skills"},
+            "snapshot": True,
+        }
+        self.assertEqual(wf.entry_bundle_problem(entry), "")
+
+    def test_check_ignores_plain_inline_github_entry(self):
+        entry = {
+            "name": "bilibili-skill",
+            "mode": "inline",
+            "source": {"kind": "github", "repo": "justinzm/bilibili_skill"},
+        }
+        self.assertEqual(wf.entry_bundle_problem(entry), "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

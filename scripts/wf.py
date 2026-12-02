@@ -457,6 +457,40 @@ def install_command(entry: dict) -> str:
     return "随本机技能目录同步（无上游仓库）"
 
 
+def bundle_guard_error(record: dict, snapshot: bool) -> str:
+    """内置前拦一道：有 GitHub 上游就该引用，而不是复制成快照。"""
+    if snapshot:
+        return ""
+    source = record.get("source", {}) or {}
+    if source.get("kind") != "github":
+        return ""
+    repo = str(source.get("repo", "") or "").strip()
+    if not repo:
+        return ""
+    name = record.get("name", "")
+    return (
+        f"{name} 有上游仓库 {repo}，不能内置。"
+        "改用 `wf.py link` 登记引用；确需断网快照时加 --snapshot。"
+    )
+
+
+def entry_bundle_problem(entry: dict) -> str:
+    """检查历史登记：有 GitHub 上游却把内容复制进工作流。"""
+    source = entry.get("source", {}) or {}
+    if source.get("kind") != "github":
+        return ""
+    repo = str(source.get("repo", "") or "").strip()
+    if not repo:
+        return ""
+    bundled = entry.get("mode") == "bundle" or bool(entry.get("vendor"))
+    if not bundled or entry.get("snapshot"):
+        return ""
+    return (
+        f"{entry.get('name', '')}：有 GitHub 上游 {repo}，却内置了副本。"
+        "改成引用；确认要快照就登记 snapshot: true。"
+    )
+
+
 def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
     rows: list[str] = []
     plan: list[str] = []
@@ -1081,6 +1115,9 @@ def cmd_bundle(args) -> int:
     record = need_skill(args.skill)
     if record["name"].startswith(WF_PREFIX):
         raise SystemExit("不能把另一个工作流内置进来，改成引用。")
+    error = bundle_guard_error(record, args.snapshot)
+    if error:
+        raise SystemExit(error)
     existing = wf_dir / "vendor" / record["name"]
     if existing.is_dir() and not args.replace:
         raise SystemExit(
@@ -1101,6 +1138,8 @@ def cmd_bundle(args) -> int:
     }
     if args.credentials:
         payload["credentials"] = args.credentials
+    if args.snapshot and (record.get("source") or {}).get("kind") == "github":
+        payload["snapshot"] = True
     entry = source_by_name(data, args.skill)
     if entry is None:
         data["sources"].append(payload)
@@ -1293,6 +1332,10 @@ def cmd_check(args) -> int:
         notes: list[str] = []
         for entry in data["sources"]:
             name = entry.get("name", "")
+            problem = entry_bundle_problem(entry)
+            if problem:
+                notes.append(f"[问题] {problem}")
+                blocking += 1
             if entry.get("mode") == "inline":
                 continue
             resolved = resolve_entry(entry)
@@ -1805,6 +1848,11 @@ def build_parser() -> argparse.ArgumentParser:
     bundle.add_argument("--uses", help="在哪一步用它")
     bundle.add_argument("--credentials", help="需要什么凭据、放在哪（不写值）")
     bundle.add_argument("--replace", action="store_true", help="副本已存在时整个重写")
+    bundle.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="明知有 GitHub 上游仍做快照（不跟上游自动同步）",
+    )
     bundle.set_defaults(func=cmd_bundle)
 
     unbundle = sub.add_parser("unbundle", help="移除内置副本")

@@ -3,7 +3,7 @@ name: wf-maker
 description: "把日常反复出现的工作做成 wf- 开头的工作流 Skill,并负责它的更新与体检。遇到这类事先走本技能:出大纲 → 停一下等确认 → 查参考库与相关技能 → 定融合方式 → 生成骨架并登记。触发场景:用户说「帮我创建成一个工作流 skill」「把这几步串成一套流程」「整理成工作流」「更新或检查某个工作流」「这个技能能不能删或改名」,或直接打 wf-。不用于执行工作流本身的业务;单个 Skill 的创建与整改交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.12.2"
+  version: "0.12.3"
 ---
 
 # wf-maker
@@ -67,6 +67,8 @@ py -3 <wf-maker>/scripts/wf.py scan --match "<关键词>" --deep
 | 只写步骤 | 不需要那个技能 | 工作流自己写清做法 |
 | 插件登记 | 技能由插件提供 | 只登记来源与用途，不比对哈希 |
 | 参考库引用 | 需要按问题查资料或服务 | 只登记库与检索入口 |
+
+有 GitHub 上游时 `bundle` 会直接拒绝，让你改走 `link`；确需断网快照才加 `--snapshot`，并在 `sources.json` 记 `snapshot: true`。`check` 会抓历史漏网。
 
 同一件事有两个技能都能做时，只登记主用的那个，另一个写进 playbook 备注。判断见 [fusion-rules.md](references/fusion-rules.md)。
 

@@ -253,6 +253,7 @@ py -3 <wf-maker>/scripts/wf.py script attach wf-名字 --skill <引用技能> --
 ```
 
 - `mode`：`reference` 引用、`bundle` 内置、`inline` 只写步骤（记一笔「这个技能不参与」）。由插件提供、本机技能目录里没有的技能也记成 `inline`，`source` 写成 `{"kind": "plugin", "provider": "插件名"}`，只进环境清单，不比对哈希。
+- `snapshot`：仅用于「明知有 GitHub 上游仍要内置」的例外；`true` 表示确认做不跟上游同步的快照。`check` 对内置了副本（`bundle` 或自定义 `vendor`）又没这个标记的 GitHub 来源直接报阻断。
 - `source.root` + `source.rel`：技能根目录代号加相对路径。不写绝对路径，换机器时由脚本重新解析。
 - `digest` 与 `files`：登记当时的内容哈希，`check` 靠它报漂移。`inline` 不记哈希。
 - `bundle`：内置时额外记录 `dir`、`entry`、`excluded`、`rewrites`、`digest`。
@@ -268,6 +269,7 @@ py -3 <wf-maker>/scripts/wf.py script attach wf-名字 --skill <引用技能> --
 
 ## 内置副本的规矩
 
+- 有 GitHub 上游时 `bundle` 默认拒绝，应改用 `link`；确需断网快照才加 `--snapshot`，登记里会写 `snapshot: true`。
 - 入口文件 `SKILL.md` 改名为 `ENTRY.md`：技能发现会往子目录里找，原样放会被当成第二个同名技能。
 - 凭据文件一律不复制：`.env` 系列（示例文件除外）、`credentials.json`、`secrets.json`、私钥与证书。留在环境清单的「凭据与配置」里说明去哪配。
 - 副本里的本机绝对目录改写成 `~`，并记下改写次数。
