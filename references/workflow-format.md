@@ -116,6 +116,44 @@ wf-<名字>/
 
 - 脚本默认只读（盘点、检查、预览）；要执行项目代码或有副作用的，保留「先列后跑」或停放点（`run_checks.py` 的「默认只列出、确认后执行」就是标准做法）。
 - 输出不带凭据、不带写死的密钥。
+
+### 生成与复用
+
+```bash
+py -3 <wf-maker>/scripts/wf.py script new wf-名字 --name quick_check --purpose "检查什么" --kind detector
+py -3 <wf-maker>/scripts/wf.py script attach wf-名字 --skill <引用技能> --entry scripts/xxx.py --purpose "复用它的脚本"
+```
+
+`new` 只生成工作流自己的脚本骨架；`attach` 只登记引用技能的现有脚本，不复制、不改原技能。被引用脚本没有结论契约时给警告，不阻断。
+
+脚本统一登记在 `sources.json` 的 `scripts`：
+
+```json
+{
+  "scripts": [
+    {
+      "name": "quick_check",
+      "purpose": "检查重名与导航缺失",
+      "kind": "detector",
+      "lang": "python",
+      "entry": "scripts/quick_check.py",
+      "test": "tests/test_quick_check.py",
+      "target": "",
+      "owner": "",
+      "contract": "",
+      "last_verified": "2026-12-02"
+    }
+  ]
+}
+```
+
+- `entry`：相对工作流目录，或相对 `owner` 技能目录。
+- `owner`：复用引用技能的脚本时填技能名；工作流自己的脚本留空。
+- `test`：可选；有就检查是否存在。
+- `contract`：新脚本留空；接手前就存在的旧脚本写 `legacy`，跳过结论行与 `--json` 检查，但仍查明文密钥。旧脚本要么补契约转正，要么只作历史入口。
+- `last_verified`：最后一次真实验证的日期。
+
+`wf.py check` 会查：文件存在、结论契约、`--json`、明文密钥、adapter 的 target、未登记脚本。
 - AI 更新脚本时只修过时，不顺手加功能、不扩大脚本职权。
 
 ## 场景 SOP（可选）

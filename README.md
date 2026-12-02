@@ -14,7 +14,7 @@
 | 「更新 / 检查某个工作流」 | 维护:报出依赖漂移和脚本过时,再按流程改 |
 | 「这个技能能不能删 / 改名」 | 体检:反查它被哪些工作流引用,给出影响再动手 |
 
-## 五条原则
+## 六条原则
 
 1. **只登记引用,不抄正文。** 原技能更新后工作流照旧生效;真变了会报出来,由你决定改哪几条。
 2. **大纲先给人看。** 先出大纲、停下等确认,再填细节。不替你把流程定死。
@@ -52,6 +52,9 @@ py -3 scripts/wf.py scan --match "设计 图标"   # 按关键词粗筛本机技
 py -3 scripts/wf.py scan --match "视频 字幕" --deep # 连正文一起搜,找描述里没写的用法
 py -3 scripts/wf.py new wf-xxx --title "标题"
 py -3 scripts/wf.py new wf-xxx --with-sops   # 需要场景 SOP 时才加
+py -3 scripts/wf.py build --spec assets/workflow-spec.example.json  # 按规格一次生成并自检
+py -3 scripts/wf.py script new wf-xxx --name quick_check --purpose "检查什么"
+py -3 scripts/wf.py script attach wf-xxx --skill kdocs --entry scripts/xxx.py --purpose "复用引用脚本"
 py -3 scripts/wf.py link wf-xxx oil-plan --uses "阶段 2:定档"
 py -3 scripts/wf.py link wf-xxx oil-delegate --config "委派给哪个 CLI" --config-where "~/.oil-dev/preferences.md"
 py -3 scripts/wf.py bundle wf-xxx 自建技能 --uses "阶段 3"
@@ -65,6 +68,20 @@ py -3 -m unittest discover -s scripts -p "test_*.py"   # 回归测试
 ```
 
 全部子命令都支持 `--json`。
+
+## 规格生成
+
+当阶段和判据已经想清楚时，不必再手写整套骨架。复制
+[`assets/workflow-spec.example.json`](assets/workflow-spec.example.json)，
+填好阶段、红线、依赖和额外文件，然后运行：
+
+```bash
+py -3 scripts/wf.py build --spec my-workflow.json
+```
+
+它会生成 `SKILL.md`、`playbook.md`、`habits.md`、`README.md`、`environment.md`
+和额外文件，登记依赖，再自动跑 `check --strict` 和 `validate`。生成后只补领域内容，
+不再重复搭骨架。
 
 ## 安装
 
@@ -84,6 +101,10 @@ npx skills add hayou2002/wf-maker
 - [wf-github-ops](https://github.com/hayou2002/wf-github-ops):本地 Git 整理与 GitHub 上传
 - [wf-design](https://github.com/hayou2002/wf-design):网页、界面、交互与视觉设计
 - [wf-vibecode](https://github.com/hayou2002/wf-vibecode):日常 Vibe Coding
+- [wf-dsh-plugin](https://github.com/hayou2002/wf-dsh-plugin):给 DeepSeek Harness 写插件
+- [wf-hana-to-dsh](https://github.com/hayou2002/wf-hana-to-dsh):把 Hana App 移植成 DSH 插件
+- [wf-study](https://github.com/hayou2002/wf-study):学习与备考,按页取料
+- [wf-wps-kb](https://github.com/hayou2002/wf-wps-kb):WPS 个人知识库写入与读取
 
 ## 许可
 

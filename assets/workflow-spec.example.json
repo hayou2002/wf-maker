@@ -1,0 +1,83 @@
+{
+  "name": "wf-example",
+  "title": "示例工作流",
+  "summary": "一句话说明这条工作流把什么串起来。",
+  "route": "场景关键词1、场景关键词2",
+  "triggers": ["用户会说的场景1", "用户会说的场景2"],
+  "exclusions": ["不归这里的场景1", "不归这里的场景2"],
+  "stages": [
+    {
+      "name": "1 判定",
+      "what": "判断任务类型和档位。",
+      "skill": "本技能",
+      "output": "任务单",
+      "receive": "用户原话和上下文",
+      "steps": ["识别动作", "选择档位", "标记风险"],
+      "deliver": "任务单",
+      "criteria": "动作、目标和小风险都明确",
+      "stop": "无"
+    },
+    {
+      "name": "2 定位",
+      "what": "定位目标位置或输入。",
+      "skill": "对应读取技能",
+      "output": "目标路径",
+      "receive": "任务单",
+      "steps": ["查索引", "确认重名"],
+      "deliver": "目标路径",
+      "criteria": "路径存在且没有未处理冲突",
+      "stop": "需要新建目录时"
+    },
+    {
+      "name": "3 成稿",
+      "what": "生成可执行的内容或方案。",
+      "skill": "内容技能",
+      "output": "草稿",
+      "receive": "目标路径",
+      "steps": ["选模板", "填内容", "自检占位符"],
+      "deliver": "草稿文件",
+      "criteria": "无占位符，关键事实可追溯",
+      "stop": "无"
+    },
+    {
+      "name": "4 执行",
+      "what": "执行写入、构建或交付。",
+      "skill": "执行技能",
+      "output": "结果链接或文件",
+      "receive": "草稿文件",
+      "steps": ["先预览", "再执行", "回读结果"],
+      "deliver": "可验证结果",
+      "criteria": "回读值和预期一致",
+      "stop": "覆盖、删除或发布时"
+    },
+    {
+      "name": "5 收尾",
+      "what": "检查结果并交接。",
+      "skill": "本技能",
+      "output": "完成说明",
+      "receive": "结果",
+      "steps": ["核对关键项", "报告链接和下一步"],
+      "deliver": "完成说明",
+      "criteria": "用户能直接看到结果和后续动作",
+      "stop": "无"
+    }
+  ],
+  "redlines": ["不覆盖原始文件", "不泄露凭据"],
+  "defaults": ["默认中文", "默认输出可点击链接"],
+  "glossary": ["索引：本机缓存的查找清单。"],
+  "references": {
+    "routing.md": "内容路由"
+  },
+  "extra_files": {
+    "references/routing.md": "# 内容路由\n\n在这里写「什么内容放哪里」。"
+  },
+  "scripts": [
+    {
+      "name": "quick_check",
+      "purpose": "检查目标位置是否存在、有没有重名",
+      "kind": "detector",
+      "lang": "python"
+    }
+  ],
+  "dependencies": []
+}

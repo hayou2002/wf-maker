@@ -1322,6 +1322,18 @@ def cmd_check(args) -> int:
                 notes.append(f"[更新] {name}：原技能已改动（{detail}），读一遍变更再决定工作流里哪几条要改。")
             if not agent_skill_present(args.agent, name) and entry["source"]["root"] == "library":
                 notes.append(f"[提示] {name}：已对 {args.agent} 隐藏，工作流仍能按登记路径读到。")
+        try:
+            from wf_script import script_errors
+
+            script_problems, script_warnings = script_errors(wf_dir, data)
+            for item in script_problems:
+                notes.append(f"[脚本] {item}")
+                blocking += 1
+            for item in script_warnings:
+                notes.append(f"[脚本注意] {item}")
+        except Exception as exc:
+            notes.append(f"[脚本] 检查器跑不动：{exc}")
+            blocking += 1
         if data.get("status") == "draft":
             playbook = wf_dir / "references" / "playbook.md"
             text = read_text(playbook) or ""
@@ -1630,6 +1642,79 @@ def cmd_validate(args) -> int:
     return result.returncode
 
 
+def cmd_build(args) -> int:
+    command = [
+        sys.executable,
+        str(Path(__file__).with_name("wf_factory.py")),
+        "--spec",
+        args.spec,
+    ]
+    for flag, value in (
+        ("--root", args.root),
+        ("--route-write", args.route_write),
+    ):
+        if value:
+            command += [flag, value]
+    for flag, enabled in (
+        ("--dry-run", args.dry_run),
+        ("--skip-checks", args.skip_checks),
+        ("--json", args.json),
+    ):
+        if enabled:
+            command.append(flag)
+    result = subprocess.run(command, capture_output=True, text=True)
+    sys.stdout.write(result.stdout)
+    sys.stderr.write(result.stderr)
+    return result.returncode
+
+
+def cmd_script(args) -> int:
+    root = need_wf(args.workflow)
+    if args.script_command == "attach":
+        command = [
+            sys.executable,
+            str(Path(__file__).with_name("wf_script.py")),
+            "attach",
+            str(root),
+            "--skill",
+            args.skill,
+            "--entry",
+            args.entry,
+            "--purpose",
+            args.purpose,
+            "--kind",
+            args.kind,
+        ]
+        if args.json:
+            command.append("--json")
+        result = subprocess.run(command, capture_output=True, text=True)
+        sys.stdout.write(result.stdout)
+        sys.stderr.write(result.stderr)
+        return result.returncode
+    command = [
+        sys.executable,
+        str(Path(__file__).with_name("wf_script.py")),
+        "new",
+        str(root),
+        "--name",
+        args.name,
+        "--purpose",
+        args.purpose,
+        "--kind",
+        args.kind,
+        "--lang",
+        args.lang,
+    ]
+    if args.ref:
+        command += ["--ref", args.ref]
+    if args.json:
+        command.append("--json")
+    result = subprocess.run(command, capture_output=True, text=True)
+    sys.stdout.write(result.stdout)
+    sys.stderr.write(result.stderr)
+    return result.returncode
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="wf.py", description="工作流 Skill 的脚手架与维护工具")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
@@ -1655,6 +1740,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="额外生成 references/sops/ 骨架；默认不加，用户点名场景后才需要",
     )
     new.set_defaults(func=cmd_new)
+
+    build = sub.add_parser("build", help="按 JSON 规格生成完整工作流骨架并跑检查")
+    build.add_argument("--spec", required=True, help="规格 JSON 路径")
+    build.add_argument("--root", help="技能根目录；默认使用本机 shared 技能目录")
+    build.add_argument("--dry-run", action="store_true")
+    build.add_argument("--skip-checks", action="store_true")
+    build.add_argument("--route-write", help="生成后写入指定 AGENTS.md 的路由段")
+    build.add_argument("--json", action="store_true")
+    build.set_defaults(func=cmd_build)
+
+    script = sub.add_parser("script", help="给工作流生成或复用脚本")
+    script_sub = script.add_subparsers(dest="script_command", required=True)
+    script_new = script_sub.add_parser("new")
+    script_new.add_argument("workflow")
+    script_new.add_argument("--name", required=True, help="snake_case 脚本名")
+    script_new.add_argument("--purpose", required=True, help="脚本要解决的问题")
+    script_new.add_argument("--kind", choices=["detector", "helper", "adapter"], default="helper")
+    script_new.add_argument("--lang", choices=["python", "powershell", "node"], default="python")
+    script_new.add_argument("--ref", help="引用的技能名；adapter 建议填写")
+    script_new.add_argument("--json", action="store_true")
+    script_new.set_defaults(func=cmd_script)
+
+    script_attach = script_sub.add_parser("attach")
+    script_attach.add_argument("workflow")
+    script_attach.add_argument("--skill", required=True, help="已登记的引用技能名")
+    script_attach.add_argument("--entry", required=True, help="相对该技能目录的脚本路径")
+    script_attach.add_argument("--purpose", required=True)
+    script_attach.add_argument("--kind", choices=["detector", "helper", "adapter"], default="helper")
+    script_attach.add_argument("--json", action="store_true")
+    script_attach.set_defaults(func=cmd_script)
 
     link = sub.add_parser("link", help="登记一个引用")
     link.add_argument("workflow")
@@ -1711,7 +1826,7 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("--agent", default="codex", help="用哪个宿主的目录判断是否被隐藏")
     show.set_defaults(func=cmd_show)
 
-    check = sub.add_parser("check", help="漂移检查与大纲缺项")
+    check = sub.add_parser("check", help="漂移、大纲与脚本契约检查")
     check.add_argument("workflow", nargs="?", help="不填则检查全部工作流")
     check.add_argument("--agent", default="codex")
     check.add_argument(
