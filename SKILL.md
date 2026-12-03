@@ -3,12 +3,14 @@ name: wf-maker
 description: "把日常反复出现的工作做成 wf- 开头的工作流 Skill,并负责它的更新与体检。遇到这类事先走本技能:出大纲 → 停一下等确认 → 查参考库与相关技能 → 定融合方式 → 生成骨架并登记。触发场景:用户说「帮我创建成一个工作流 skill」「把这几步串成一套流程」「整理成工作流」「更新或检查某个工作流」「这个技能能不能删或改名」,或直接打 wf-。不用于执行工作流本身的业务;单个 Skill 的创建与整改交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.12.3"
+  version: "0.13.0"
 ---
 
 # wf-maker
 
 把反复要走的流程做成 `wf-` 工作流 Skill：只写「先做什么、再做什么、用哪个技能、哪里必须停」，技能正文不抄，只登记引用。原技能更新后工作流仍有效，`check` 会报漂移。
+
+任何 `wf-` 工作流的更新默认走本技能的维护流程：Git 或 `snapshot` → 改 → `bump` → `check` → `validate`，不直接改文件了事。
 
 ## 选路径
 
@@ -115,6 +117,7 @@ py -3 <wf-maker>/scripts/wf.py route --write <全局 AGENTS.md>
 ## 维护
 
 - **发版**：`bump` 后同步 GitHub Release（tag `vX.Y.Z`）。
+- **更新内容**：先评内容质量与重叠，再决定安装 / 提炼 / 取样 / 仅链接；见 [maintenance.md](references/maintenance.md#更新内容)。
 - **漂移**：`check` 报哪个技能变了，读变更后问用户「哪几条要跟着改」，不自己改。
 - **改工作流**：先 `snapshot`，改完 `bump`，再跑 `check` 和 `validate`。
 - **脚本过时**：先分类——世界出问题按剧本处理、环境缺件补环境、旧假设失效才改脚本；见 [maintenance.md](references/maintenance.md)。
