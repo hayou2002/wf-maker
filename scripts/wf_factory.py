@@ -13,7 +13,29 @@ from pathlib import Path
 
 
 NAME_RE = re.compile(r"^wf-[a-z0-9][a-z0-9-]{1,62}$")
+WORKFLOW_SCHEMA = 2
 REQUIRED_STAGE_KEYS = ("name", "what", "skill", "output", "receive", "steps", "deliver", "criteria", "stop")
+REQUIRED_CONSTRAINT_KEYS = ("id", "title", "trigger", "must", "on_violation", "enforcement", "evidence")
+DEFAULT_CONSTRAINTS = [
+    {
+        "id": "C1",
+        "title": "停点不可跳过",
+        "trigger": "用户没确认，或当前阶段写明必须停",
+        "must": "先停下说明影响，得到明确同意再继续",
+        "on_violation": "停止当前动作并回到停点",
+        "enforcement": "按 playbook 的停点逐步确认",
+        "evidence": "用户确认记录与未执行的动作清单",
+    },
+    {
+        "id": "C2",
+        "title": "事实与证据",
+        "trigger": "报告完成、能力、测试或外部状态",
+        "must": "以真实命令、文件、截图或回读为证据；没验证就写「未验证」",
+        "on_violation": "撤回结论并补证据或改成未验证",
+        "enforcement": "收口时逐条核对判据",
+        "evidence": "命令退出码、产物路径或回读结果",
+    },
+]
 
 
 class FactoryError(RuntimeError):
@@ -61,6 +83,16 @@ def validate_spec(spec: dict) -> list[str]:
             errors.append(f"脚本 {index} 缺少 name")
         if not script.get("purpose"):
             errors.append(f"脚本 {index} 缺少 purpose")
+    for index, constraint in enumerate(spec.get("constraints") or [], 1):
+        missing = [key for key in REQUIRED_CONSTRAINT_KEYS if not constraint.get(key)]
+        if missing:
+            errors.append(f"约束 {index} 缺少：{', '.join(missing)}")
+        cid = str(constraint.get("id") or "")
+        if cid and not re.fullmatch(r"C\d+", cid):
+            errors.append(f"约束 {index} 的 id 需要写成 C1、C2 这种格式")
+    ids = [str(item.get("id")) for item in spec.get("constraints") or [] if item.get("id")]
+    if len(ids) != len(set(ids)):
+        errors.append("约束 id 不能重复")
     description = render_description(spec)
     if "使用" not in description and "触发" not in description:
         errors.append("description 需要说明何时触发（含「使用」或「触发」）")
@@ -73,6 +105,7 @@ def validate_spec(spec: dict) -> list[str]:
             "\n".join(as_list(spec.get("redlines"))),
             "\n".join(as_list(spec.get("glossary"))),
             json.dumps(spec.get("extra_files") or {}, ensure_ascii=False),
+            json.dumps(spec.get("constraints") or [], ensure_ascii=False),
         ]
     )
     if "TODO" in blob:
@@ -129,6 +162,16 @@ def render_skill_md(spec: dict) -> str:
     lines.extend(["", "## 停点", ""])
     stop_lines = [f"- {stage['name']}：{stage['stop']}" for stage in stages if stage["stop"] != "无"]
     lines.extend(stop_lines or ["- 无额外停点。"])
+    constraints = spec.get("constraints") or DEFAULT_CONSTRAINTS
+    lines.extend(["", "## 重点强调与约束", ""])
+    for item in constraints[:5]:
+        lines.append(
+            f"- {item['id']} {item['title']}：{item['trigger']}；违反时{item['on_violation']}。"
+        )
+    if len(constraints) > 5:
+        lines.append(f"- 其余 {len(constraints) - 5} 条见 [constraints.md](references/constraints.md)。")
+    else:
+        lines.append("- 完整字段与执行证据见 [constraints.md](references/constraints.md)。")
     lines.extend(["", "## 习惯与红线", ""])
     lines.extend(f"- {item}" for item in redlines)
     lines.extend(
@@ -137,6 +180,16 @@ def render_skill_md(spec: dict) -> str:
             "## 我的习惯与边界",
             "",
             "见 [habits.md](references/habits.md)。",
+            "",
+            "## 文件治理",
+            "",
+            "项目文件按「源文件 / `docs/` / `work/` / `outputs/` / `_temp/`」五区放；项目 `AGENTS.md` 有约定时以它为准。版本变化写 `CHANGELOG.md`，任务摘要写 `docs/开发日志.md`，关键取舍写 `docs/决策.md`；清理只动可重建文件并保留回收路径。细则见 wf-maker 技能的 file-governance 文档。",
+            "",
+            "## 维护与治理",
+            "",
+            "- 版本：同一维护批次收口 +0.0.1，用 `wf.py bump` 记录；只是调用本工作流做事、只读检查、刷新依赖基线都不升版。",
+            "- 体检：每月 `audit`；每季度或每用 10 次跑 `usability` 并做三场试用；schema 落后或连续两次补同一处时按 wf-maker 的 `lifecycle.md` 翻新。",
+            "- 记录：改动原因写进 `sources.json` 的 `history`，不抄 diff。",
             "",
             "## 依赖与环境",
             "",
@@ -193,6 +246,29 @@ def render_habits(spec: dict) -> str:
     return "\n".join(lines)
 
 
+def render_constraints(spec: dict) -> str:
+    lines = [
+        f"# {spec['title']} · 重点强调与约束",
+        "",
+        "只放必须执行、能验证的规则；偏好放 habits，安全底线放红线。",
+        "",
+    ]
+    for item in spec.get("constraints") or DEFAULT_CONSTRAINTS:
+        lines.extend(
+            [
+                f"## {item['id']} {item['title']}",
+                f"- 来源：{item.get('source') or '用户强调'}",
+                f"- 触发：{item['trigger']}",
+                f"- 必须：{item['must']}",
+                f"- 违反：{item['on_violation']}",
+                f"- 执行：{item['enforcement']}",
+                f"- 证据：{item['evidence']}",
+                "",
+            ]
+        )
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def render_readme(spec: dict) -> str:
     lines = [
         f"# {spec['name']}",
@@ -212,10 +288,10 @@ def render_readme(spec: dict) -> str:
             "- `SKILL.md`：触发、阶段和停点。",
             "- `references/playbook.md`：每阶段的接手、步骤、交出、判据、停点。",
             "- `references/habits.md`：默认值与红线。",
-            "- `sources.json`：依赖登记。",
-            "",
         ]
     )
+    lines.append("- `references/constraints.md`：用户强调与不可绕过的执行约束。")
+    lines.extend(["- `sources.json`：依赖登记。", ""])
     return "\n".join(lines)
 
 
@@ -227,6 +303,9 @@ def write_spec(spec: dict, root: Path) -> Path:
     (target / "SKILL.md").write_text(render_skill_md(spec), encoding="utf-8")
     (target / "references" / "playbook.md").write_text(render_playbook(spec), encoding="utf-8")
     (target / "references" / "habits.md").write_text(render_habits(spec), encoding="utf-8")
+    (target / "references" / "constraints.md").write_text(
+        render_constraints(spec), encoding="utf-8"
+    )
     (target / "references" / "environment.md").write_text(
         f"# {spec['title']} 环境清单\n\n由 wf-maker 生成或刷新。\n",
         encoding="utf-8",
@@ -239,6 +318,9 @@ def write_spec(spec: dict, root: Path) -> Path:
         "status": "draft",
         "created": today(),
         "updated": today(),
+        "schema": WORKFLOW_SCHEMA,
+        "maker": "",
+        "reviewed": "",
         "sources": [],
     }
     (target / "sources.json").write_text(json.dumps(sources, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -306,14 +388,14 @@ def main() -> int:
         )
     checks = []
     if not args.skip_checks:
-        checks.append(("env", run_cmd([sys.executable, str(wf), "env", spec["name"]])))
+        checks.append(("env", run_cmd([sys.executable, str(wf), "env", str(target)])))
         for dependency in spec.get("dependencies") or []:
-            cmd = [sys.executable, str(wf), "link", spec["name"], dependency["name"], "--uses", dependency["uses"]]
+            cmd = [sys.executable, str(wf), "link", str(target), dependency["name"], "--uses", dependency["uses"]]
             if dependency.get("provider"):
                 cmd += ["--provider", dependency["provider"]]
             checks.append((f"link:{dependency['name']}", run_cmd(cmd)))
-        checks.append(("check", run_cmd([sys.executable, str(wf), "check", spec["name"], "--strict"])))
-        checks.append(("validate", run_cmd([sys.executable, str(wf), "validate", spec["name"]])))
+        checks.append(("check", run_cmd([sys.executable, str(wf), "check", str(target), "--strict"])))
+        checks.append(("validate", run_cmd([sys.executable, str(wf), "validate", str(target)])))
     if args.route_write:
         checks.append(("route", run_cmd([sys.executable, str(wf), "route", "--write", args.route_write])))
     failed = [name for name, (code, _, _) in checks if code != 0]

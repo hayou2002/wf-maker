@@ -63,6 +63,18 @@
     }
   ],
   "redlines": ["不覆盖原始文件", "不泄露凭据"],
+  "constraints": [
+    {
+      "id": "C1",
+      "title": "提交前必须跑检查",
+      "source": "用户强调",
+      "trigger": "准备提交或推送时",
+      "must": "跑回归测试，失败就停",
+      "on_violation": "不提交，报告失败项",
+      "enforcement": "scripts/quick_check.py（退出码 1 即阻断）",
+      "evidence": "结论行 + 退出码"
+    }
+  ],
   "defaults": ["默认中文", "默认输出可点击链接"],
   "glossary": ["索引：本机缓存的查找清单。"],
   "references": {

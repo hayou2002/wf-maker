@@ -231,9 +231,21 @@ def iter_files(skill_dir: Path):
         yield path, rel
 
 
+DIGEST_SKIP = {
+    "sources.json",
+    "README.md",
+    "README_EN.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    ".gitignore",
+}
+
+
 def file_digests(skill_dir: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     for path, rel in iter_files(skill_dir):
+        if rel.as_posix() in DIGEST_SKIP:
+            continue
         try:
             size = path.stat().st_size
         except OSError:
@@ -368,6 +380,14 @@ def resolve_entry(entry: dict) -> Path | None:
         return None
     rel = source.get("rel") or entry.get("rel") or entry.get("name", "")
     return root / rel
+
+
+def bundle_dir_of(wf_dir: Path, entry: dict) -> Path | None:
+    rel = entry.get("bundle", {}).get("dir", "")
+    if not rel:
+        return None
+    path = wf_dir / rel
+    return path if path.is_dir() else None
 
 
 def find_wf(name: str) -> Path | None:
@@ -752,6 +772,7 @@ def cmd_new(args) -> int:
     (target / "SKILL.md").write_text(new_skill_md(name, title, with_sops), encoding="utf-8")
     (target / "references" / "playbook.md").write_text(new_playbook(title), encoding="utf-8")
     (target / "references" / "habits.md").write_text(new_habits(title), encoding="utf-8")
+    (target / "references" / "constraints.md").write_text(new_constraints(title), encoding="utf-8")
     if with_sops:
         sops = target / "references" / "sops"
         sops.mkdir(parents=True)
@@ -764,6 +785,9 @@ def cmd_new(args) -> int:
         "status": "draft",
         "created": today(),
         "updated": today(),
+        "schema": WF_SCHEMA,
+        "maker": "",
+        "reviewed": "",
         "sources": [],
     }
     write_sources(target, data)
@@ -821,6 +845,24 @@ TODO：写清哪些场景整段按这里走，以及单个细分任务直接找�
 
 见 [habits.md](references/habits.md)。
 
+## 文件治理
+
+项目文件按「源文件 / `docs/` / `work/` / `outputs/` / `_temp/`」五区放；项目 `AGENTS.md` 有约定时以它为准。版本变化写 `CHANGELOG.md`，任务摘要写 `docs/开发日志.md`，关键取舍写 `docs/决策.md`；清理只动可重建文件并保留回收路径。细则见 wf-maker 技能的 file-governance 文档。
+
+## 重点强调与约束
+
+- C1 停点不可跳过：用户没确认前不写入、不发布、不覆盖。
+- C2 事实与证据：没跑过、没看过的写「未验证」，不把计划当结果。
+- C3 密钥值不进工作流、清单、对话或日志。
+
+完整字段与执行证据见 [constraints.md](references/constraints.md)。
+
+## 维护与治理
+
+- 版本：同一维护批次收口 +0.0.1，用 `wf.py bump` 记录；只是调用本工作流做事、只读检查、刷新依赖基线都不升版。
+- 体检：每月 `audit`；每季度或每用 10 次跑 `usability` 并做三场试用；schema 落后或连续两次补同一处时按 wf-maker 的 `lifecycle.md` 翻新。
+- 记录：改动原因写进 `sources.json` 的 `history`，不抄 diff。
+
 ## 依赖与环境
 
 见 [environment.md](references/environment.md)，由 wf-maker 生成。
@@ -846,9 +888,41 @@ TODO：这一段的目标。
 
 - 接手：TODO（用户或上一步已经有什么）
 - 步骤：
-- 交出：TODO（这一段产出什么，下一步能直接用）
+- 交出：TODO（这一段产出什么，下一步能直接用；产物进 work 还是 outputs）
 - 判据：TODO（做到什么程度算完）
 - 停点：TODO（要不要等用户确认；不用就写「无」）
+"""
+
+
+def new_constraints(title: str) -> str:
+    return f"""# {title} · 重点强调与约束
+
+只放必须执行、能验证的规则；偏好放 habits，安全底线放红线。
+先保留下面三条通用约束，再补本工作流自己的约束；同一要求被强调两次就新增一条。
+
+## C1 停点不可跳过
+- 来源：安全底线
+- 触发：用户没确认，或当前阶段写明必须停
+- 必须：先停下说明影响，得到明确同意再继续
+- 违反：停止当前动作，回到停点
+- 执行：按 playbook 的停点逐步确认
+- 证据：用户确认记录与未执行的动作清单
+
+## C2 事实与证据
+- 来源：用户强调
+- 触发：报告完成、能力、测试或外部状态
+- 必须：以真实命令、文件、截图或回读为证据；没验证就写「未验证」
+- 违反：撤回结论，补证据或改成未验证
+- 执行：收口时逐条核对判据
+- 证据：命令退出码、产物路径或回读结果
+
+## C3 密钥值不进入文件、对话或日志
+- 来源：安全红线
+- 触发：登记环境、写示例、报告错误时
+- 必须：只写「需要什么、放在哪」，不写值
+- 违反：立即停止，删除已写内容并说明
+- 执行：明文密钥扫描 + 人工复核
+- 证据：扫描结论行
 """
 
 
@@ -933,6 +1007,9 @@ def new_habits(title: str) -> str:
 
 
 def need_wf(name: str) -> Path:
+    direct = Path(name).expanduser()
+    if direct.is_dir() and (direct / "sources.json").is_file():
+        return direct.resolve()
     path = find_wf(name)
     if path is None:
         raise SystemExit(f"没找到工作流 {name}（需要带 sources.json 的 wf- 目录）。")
@@ -1197,6 +1274,17 @@ def cmd_env(args) -> int:
 
 ROUTER_BEGIN = "<!-- wf-router:begin -->"
 ROUTER_END = "<!-- wf-router:end -->"
+WF_SCHEMA = 2
+REVIEW_DAYS = 90
+
+
+def review_age_days(value: str) -> int | None:
+    """距上次审阅多少天；没有日期或格式不对时返回 None。"""
+    try:
+        return (date.today() - date.fromisoformat(value)).days
+    except (TypeError, ValueError):
+        return None
+MAKER_ROOT = Path(__file__).resolve().parent.parent
 
 
 def route_summary(wf_dir: Path) -> str:
@@ -1288,7 +1376,8 @@ def cmd_show(args) -> int:
     data = load_sources(wf_dir)
     rows = []
     for entry in data["sources"]:
-        resolved = resolve_entry(entry)
+        bundle_dir = bundle_dir_of(wf_dir, entry) if entry.get("mode") == "bundle" else None
+        resolved = bundle_dir or resolve_entry(entry)
         inline = entry.get("mode") == "inline"
         plugin = entry.get("source", {}).get("kind") == "plugin"
         rows.append(
@@ -1317,6 +1406,106 @@ def cmd_show(args) -> int:
     return 0
 
 
+GROWTH_LIMITS = (
+    ("SKILL.md", 150),
+    ("references/playbook.md", 300),
+    ("references/habits.md", 120),
+)
+
+CONSTRAINT_BLOCK_RE = re.compile(r"^##\s+(C\d+)\s+(.+)$", re.MULTILINE)
+CONSTRAINT_FIELDS = ("触发", "必须", "违反", "执行", "证据")
+CONSTRAINT_VAGUE = ("注意", "提醒", "尽量", "酌情", "自行把握")
+CONSTRAINT_CONCRETE = ("scripts/", "check", "停", "确认", "--apply", "退出码", "人工复核")
+
+
+def check_constraints(wf_dir: Path) -> tuple[list[str], int]:
+    """约束必须有执行方式和证据，否则只是一句口号。"""
+    path = wf_dir / "references" / "constraints.md"
+    skill_text = read_text(wf_dir / "SKILL.md") or ""
+    mentions = "## 重点强调与约束" in skill_text
+    if not path.is_file():
+        if mentions:
+            return ["[约束] SKILL.md 有「重点强调与约束」，但缺 references/constraints.md。"], 1
+        return [], 0
+    text = read_text(path) or ""
+    notes: list[str] = []
+    blocking = 0
+    if "references/constraints.md" not in skill_text:
+        notes.append("[约束] constraints.md 没有从 SKILL.md 链接，执行时不会被读到。")
+        blocking += 1
+    parts = CONSTRAINT_BLOCK_RE.split(text)
+    if len(parts) < 4:
+        notes.append("[约束] constraints.md 里没有 C1 这样的约束块。")
+        return notes, blocking
+    seen: set[str] = set()
+    count = 0
+    for index in range(1, len(parts), 3):
+        cid = parts[index].strip()
+        title = parts[index + 1].strip()
+        body = parts[index + 2]
+        count += 1
+        if cid in seen:
+            notes.append(f"[约束] {cid} 重复定义。")
+            blocking += 1
+        seen.add(cid)
+        if not title:
+            notes.append(f"[约束] {cid} 缺少标题。")
+        missing = []
+        values = {}
+        for field in CONSTRAINT_FIELDS:
+            match = re.search(rf"^-\s*{field}[：:]\s*(.+)$", body, re.MULTILINE)
+            if match:
+                values[field] = match.group(1).strip()
+            else:
+                missing.append(field)
+        if missing:
+            notes.append(f"[约束] {cid} 缺少：{' / '.join(missing)}。")
+            blocking += 1
+            continue
+        enforcement = values["执行"]
+        if any(word in enforcement for word in CONSTRAINT_VAGUE) and not any(
+            token in enforcement for token in CONSTRAINT_CONCRETE
+        ):
+            notes.append(f"[约束] {cid} 的执行方式不可验证：{enforcement}")
+            blocking += 1
+    if count > 7:
+        notes.append(f"[约束] 共 {count} 条，超过 7 条会稀释重点；合并或下沉到 habits。")
+    return notes, blocking
+
+
+def check_growth(wf_dir: Path) -> list[str]:
+    """按体量预算报出膨胀点，只提示，不阻断。"""
+    notes: list[str] = []
+    for relative, limit in GROWTH_LIMITS:
+        text = read_text(wf_dir / relative)
+        if text is None:
+            continue
+        count = len(text.splitlines())
+        if count > limit:
+            notes.append(f"[体量] {relative} 共 {count} 行，超过 {limit}；按维护规则拆分或归档。")
+    references = wf_dir / "references"
+    if references.is_dir():
+        for path in sorted(references.glob("*.md")):
+            if path.name in {"playbook.md", "habits.md", "environment.md"}:
+                continue
+            text = read_text(path) or ""
+            count = len(text.splitlines())
+            if count > 300:
+                notes.append(f"[体量] references/{path.name} 共 {count} 行，超过 300；拆分或移到 SOP。")
+            elif count > 200 and "## 目录" not in text:
+                notes.append(f"[体量] references/{path.name} 超过 200 行，补一节「目录」或拆分。")
+        stages = references / "stages"
+        if stages.is_dir():
+            for path in sorted(stages.glob("*.md")):
+                text = read_text(path) or ""
+                count = len(text.splitlines())
+                if count > 300:
+                    notes.append(f"[体量] references/stages/{path.name} 共 {count} 行，超过 300；再拆一个阶段文件。")
+                elif count > 200 and "## 目录" not in text:
+                    notes.append(f"[体量] references/stages/{path.name} 超过 200 行，补一节「目录」或再拆。")
+    return notes
+
+
 def cmd_check(args) -> int:
     if args.workflow:
         targets = [need_wf(args.workflow)]
@@ -1336,27 +1525,32 @@ def cmd_check(args) -> int:
             if problem:
                 notes.append(f"[问题] {problem}")
                 blocking += 1
-            if entry.get("mode") == "inline":
+            mode = entry.get("mode")
+            if mode == "inline":
                 continue
-            resolved = resolve_entry(entry)
-            if resolved is None or not resolved.exists():
-                notes.append(f"[问题] {name}：登记的位置找不到了，引用失效。")
-                blocking += 1
-                continue
-            if entry.get("mode") == "bundle":
-                bundle_dir = wf_dir / entry.get("bundle", {}).get("dir", "")
-                if not bundle_dir.is_dir():
+            if mode == "bundle":
+                bundle_dir = bundle_dir_of(wf_dir, entry)
+                if bundle_dir is None:
                     notes.append(f"[问题] {name}：内置副本目录丢失。")
                     blocking += 1
                     continue
                 bundle_digest, _ = skill_digest(bundle_dir)
                 if bundle_digest != entry.get("bundle", {}).get("digest"):
                     notes.append(f"[注意] {name}：内置副本被改过。")
+                resolved = resolve_entry(entry)
+                if resolved is None or not resolved.exists():
+                    notes.append(f"[提示] {name}：原技能不在了，仍使用内置副本。")
+                    continue
                 source_digest, files = skill_digest(resolved)
                 if source_digest != entry.get("digest"):
                     changed, removed, added = diff_files(entry.get("files", {}), files)
                     detail = describe_diff(changed, removed, added)
                     notes.append(f"[更新] {name}：原技能已改动（{detail}），看看要不要刷新内置副本。")
+                continue
+            resolved = resolve_entry(entry)
+            if resolved is None or not resolved.exists():
+                notes.append(f"[问题] {name}：登记的位置找不到了，引用失效。")
+                blocking += 1
                 continue
             current, files = skill_digest(resolved)
             if current != entry.get("digest"):
@@ -1392,7 +1586,11 @@ def cmd_check(args) -> int:
         if args.strict:
             notes.extend(stage_notes)
             blocking += stage_gaps
+        constraint_notes, constraint_blocking = check_constraints(wf_dir)
+        notes.extend(constraint_notes)
+        blocking += constraint_blocking
         notes.extend(check_sops(wf_dir))
+        notes.extend(check_growth(wf_dir))
         reports.append((data["workflow"], notes))
     if args.json:
         print(json.dumps({"reports": [{"workflow": n, "notes": x} for n, x in reports], "blocking": blocking}, ensure_ascii=False, indent=2))
@@ -1405,6 +1603,309 @@ def cmd_check(args) -> int:
         for note in notes:
             print(f"  {note}")
     return 1 if blocking else 0
+
+
+def maker_version() -> str:
+    return skill_version(MAKER_ROOT)
+
+
+def check_payload(wf_dir: Path, strict: bool = False, agent: str = "codex") -> dict:
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--json",
+        "check",
+        str(wf_dir),
+        "--agent",
+        agent,
+    ]
+    if strict:
+        command.append("--strict")
+    proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        message = detail[-1] if detail else "没有输出"
+        return {
+            "reports": [{"workflow": wf_dir.name, "notes": [f"[问题] 检查器跑不动：{message}"]}],
+            "blocking": 1,
+        }
+
+
+def audit_workflow(wf_dir: Path, strict: bool = False, agent: str = "codex") -> dict:
+    data = load_sources(wf_dir)
+    payload = check_payload(wf_dir, strict, agent)
+    report = (payload.get("reports") or [{}])[0]
+    notes = list(report.get("notes") or [])
+    blocking = int(payload.get("blocking") or 0)
+    try:
+        schema = int(data.get("schema") or 1)
+    except (TypeError, ValueError):
+        schema = 1
+    maker = str(data.get("maker") or "")
+    reviewed = str(data.get("reviewed") or "")
+    review_age = review_age_days(reviewed)
+    if review_age is not None and review_age > REVIEW_DAYS:
+        notes.append(
+            f"[审阅] 距上次审阅 {review_age} 天，超过 {REVIEW_DAYS} 天；"
+            "按 references/governance.md 做一次深审。"
+        )
+    counts = {
+        "更新": sum(1 for note in notes if note.startswith("[更新]")),
+        "体量": sum(1 for note in notes if note.startswith("[体量]")),
+        "约束": sum(1 for note in notes if note.startswith("[约束]")),
+        "脚本": sum(1 for note in notes if note.startswith("[脚本")),
+        "大纲": sum(1 for note in notes if note.startswith("[大纲]")),
+        "审阅": sum(1 for note in notes if note.startswith("[审阅]")),
+    }
+    if blocking:
+        state = "阻断"
+    elif schema < WF_SCHEMA:
+        state = "待刷新"
+    elif not maker:
+        state = "待盖章"
+    elif notes:
+        state = "有提示"
+    else:
+        state = "正常"
+    return {
+        "name": data.get("workflow") or wf_dir.name,
+        "path": str(wf_dir),
+        "version": skill_version(wf_dir),
+        "status": data.get("status") or "",
+        "schema": schema,
+        "maker": maker,
+        "maker_current": maker_version(),
+        "reviewed": reviewed,
+        "review_age_days": review_age,
+        "state": state,
+        "blocking": blocking,
+        "notes": notes,
+        "counts": {key: value for key, value in counts.items() if value},
+    }
+
+
+def fenced_blocks(text: str) -> int:
+    """粗略统计代码/命令块数量；只用于好用检测的自动信号。"""
+    return len(re.findall(r"(?m)^```", text)) // 2
+
+
+def usability_report(wf_dir: Path, agent: str = "codex") -> dict:
+    """收集好用检测的自动信号；判断仍要由真实试用证据完成。"""
+    data = load_sources(wf_dir)
+    skill = read_text(wf_dir / "SKILL.md") or ""
+    stage_content = stage_text(wf_dir)
+    fields = parse_frontmatter(skill)
+    description = str(fields.get("description") or "")
+    references_dir = wf_dir / "references"
+    refs = (
+        sorted(references_dir.glob("*.md")) + sorted((references_dir / "stages").glob("*.md"))
+        if references_dir.is_dir()
+        else []
+    )
+    non_env = [path for path in refs if path.name != "environment.md"]
+    ref_lines = [len((read_text(path) or "").splitlines()) for path in non_env]
+    stages = list(iter_stages(stage_content))
+    _, stage_gaps = check_stages(wf_dir)
+    growth = [note for note in check_growth(wf_dir) if note.startswith("[体量]")]
+    scripts = data.get("scripts") or []
+    tests_dir = wf_dir / "tests"
+    tests = list(tests_dir.glob("test_*.py")) if tests_dir.is_dir() else []
+    payload = check_payload(wf_dir, strict=False, agent=agent)
+    report = (payload.get("reports") or [{}])[0]
+    notes = list(report.get("notes") or [])
+    blocking = int(payload.get("blocking") or 0)
+    skill_lines = len(skill.splitlines())
+    todo = skill.count("TODO") + stage_content.count("TODO")
+    has_exclude = any(token in description for token in ("不用于", "不要用于", "不走"))
+    has_route = bool(str(data.get("route") or "").strip())
+    has_stage_table = "| 阶段" in skill or "| 步骤" in skill
+    has_entry = any(token in skill for token in ("主线", "开工", "快速开始", "阶段"))
+    max_reference = max(ref_lines) if ref_lines else 0
+    warnings: list[str] = []
+    if not has_exclude:
+        warnings.append("description 没写排除边界，容易误触发")
+    if not has_route:
+        warnings.append("sources.json 没有 route，全局路由接不上")
+    if stage_gaps:
+        warnings.append(f"{stage_gaps} 个阶段缺判据或停点")
+    if blocking:
+        warnings.append(f"check 有 {blocking} 个阻断")
+    if todo:
+        warnings.append(f"还有 {todo} 处 TODO")
+    if skill_lines > 150:
+        warnings.append(f"SKILL.md {skill_lines} 行，超过 150")
+    if max_reference > 300:
+        warnings.append(f"references 最长 {max_reference} 行，超过 300")
+    if len(description) > 600:
+        warnings.append(f"description {len(description)} 字，触发描述偏长")
+    warnings.extend(growth)
+    return {
+        "workflow": data.get("workflow") or wf_dir.name,
+        "version": skill_version(wf_dir),
+        "description_chars": len(description),
+        "has_exclude": has_exclude,
+        "has_route": has_route,
+        "skill_lines": skill_lines,
+        "has_stage_table": has_stage_table,
+        "has_entry": has_entry,
+        "stages": len(stages),
+        "stage_gaps": stage_gaps,
+        "references": len(refs),
+        "max_reference_lines": max_reference,
+        "commands": fenced_blocks(skill) + fenced_blocks(stage_content),
+        "stops": stage_content.count("停点") + stage_content.count("停下"),
+        "judges": stage_content.count("判据") + stage_content.count("验收"),
+        "scripts": len(scripts),
+        "tests": len(tests),
+        "dependencies": len(data.get("sources") or []),
+        "todo": todo,
+        "blocking": blocking,
+        "check_notes": notes,
+        "review_age_days": review_age_days(str(data.get("reviewed") or "")),
+        "warnings": warnings,
+        "trials": [
+            "冷启动：新会话只读 description + SKILL，能否在 3 步内开始？",
+            "典型任务：拿最近一个真实任务走一遍；比不用省了什么？",
+            "维护任务：改一条依赖或规则，能否在 10 分钟内找到唯一位置？",
+        ],
+        "verdict_options": ["实用", "有条件实用", "不实用：合并 / 重做 / 退役"],
+    }
+
+
+def cmd_audit(args) -> int:
+    targets = [need_wf(args.workflow)] if args.workflow else list_workflows()
+    if not targets:
+        print("还没有任何工作流。用 `wf.py new wf-名字` 建一个。")
+        return 0
+    rows = [audit_workflow(wf_dir, args.strict, args.agent) for wf_dir in targets]
+    states = ("正常", "有提示", "待盖章", "待刷新", "阻断")
+    summary = {state: sum(1 for row in rows if row["state"] == state) for state in states}
+    if args.json:
+        print(
+            json.dumps(
+                {"maker": maker_version(), "schema": WF_SCHEMA, "workflows": rows, "summary": summary},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        print(f"wf-maker {maker_version()} · schema {WF_SCHEMA}")
+        for row in rows:
+            flags = " ".join(f"{key}{value}" for key, value in row["counts"].items())
+            print(
+                f"- {row['name']}  {row['version'] or '-'}  {row['status'] or '-'}  "
+                f"schema {row['schema']}/{WF_SCHEMA}  maker {row['maker'] or '-'}  "
+                f"审阅 {row['reviewed'] or '-'}  {row['state']}  {flags}".rstrip()
+            )
+        print(
+            f"共 {len(rows)} 个："
+            + "，".join(f"{summary[state]} {state}" for state in states if summary[state])
+            + "。"
+        )
+    failed = any(row["state"] == "阻断" for row in rows)
+    if args.strict:
+        failed = failed or any(row["state"] in {"待刷新", "待盖章"} for row in rows)
+    return 1 if failed else 0
+
+
+def cmd_usability(args) -> int:
+    wf_dir = need_wf(args.workflow)
+    report = usability_report(wf_dir, args.agent)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    mark = lambda value: "✓" if value else "缺"
+    print(f"{report['workflow']} {report['version'] or '-'} · 好用检测")
+    print("自动信号（只作初筛，不代替真实试用）")
+    print(
+        f"  触发   description {report['description_chars']} 字 · "
+        f"排除边界 {mark(report['has_exclude'])} · 路由 {mark(report['has_route'])}"
+    )
+    print(
+        f"  上手   SKILL {report['skill_lines']} 行 · "
+        f"阶段表 {mark(report['has_stage_table'])} · 主线/开工 {mark(report['has_entry'])} · "
+        f"阶段/车道 {report['stages']}"
+    )
+    print(
+        f"  执行   代码块 {report['commands']} · 停点 {report['stops']} · "
+        f"判据 {report['stages'] - report['stage_gaps']}/{report['stages']} · "
+        f"脚本 {report['scripts']} · 测试 {report['tests']}"
+    )
+    print(
+        f"  维护   提示 {len(report['warnings'])} 条 · 依赖 {report['dependencies']} · "
+        f"TODO {report['todo']} · check {report['blocking']} 阻断 · "
+        f"审阅 {report['review_age_days'] if report['review_age_days'] is not None else '-'} 天"
+    )
+    if report["warnings"]:
+        print("需先处理：")
+        for warning in report["warnings"]:
+            print(f"  - {warning}")
+    print("三场试用（必须做，结论写进 stamp --note 或 history）")
+    for index, trial in enumerate(report["trials"], 1):
+        print(f"  {index}. {trial}")
+    print("判定（人来填）")
+    print("  □ 实用   □ 有条件实用   □ 不实用：合并 / 重做 / 退役")
+    print("  证据：最近任务 / 省下的步骤或返工 / 最卡的一步")
+    return 0
+
+
+def stamp_workflow(wf_dir: Path, note: str = "", force: bool = False) -> dict:
+    payload = check_payload(wf_dir, strict=True)
+    report = (payload.get("reports") or [{}])[0]
+    notes = list(report.get("notes") or [])
+    blocking = int(payload.get("blocking") or 0)
+    if blocking and not force:
+        return {"stamped": False, "blocking": blocking, "notes": notes}
+    data = load_sources(wf_dir)
+    before = {
+        "schema": data.get("schema") or 1,
+        "maker": data.get("maker") or "",
+        "reviewed": data.get("reviewed") or "",
+    }
+    data["schema"] = WF_SCHEMA
+    data["maker"] = maker_version()
+    data["reviewed"] = today()
+    if note.strip():
+        history = data.get("history")
+        if not isinstance(history, list):
+            history = []
+            data["history"] = history
+        history.append(
+            {
+                "date": today(),
+                "version": skill_version(wf_dir),
+                "reason": f"审阅盖章：{' '.join(note.split())}",
+            }
+        )
+    write_sources(wf_dir, data)
+    return {
+        "stamped": True,
+        "blocking": blocking,
+        "notes": notes,
+        "before": before,
+        "after": {"schema": WF_SCHEMA, "maker": maker_version(), "reviewed": today()},
+    }
+
+
+def cmd_stamp(args) -> int:
+    wf_dir = need_wf(args.target)
+    result = stamp_workflow(wf_dir, args.note or "", args.force)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif not result["stamped"]:
+        print(f"检查未通过（{result['blocking']} 个阻断），先修完再盖章；确需跳过加 --force。")
+        for note in result["notes"]:
+            print(f"  {note}")
+    else:
+        after = result["after"]
+        print(f"已盖章：schema {after['schema']} / maker {after['maker']} / 审阅 {after['reviewed']}")
+        if result["blocking"]:
+            print(f"注意：有 {result['blocking']} 个阻断，--force 已跳过。")
+        elif result["notes"]:
+            print(f"仍有 {len(result['notes'])} 条提示，已记录在案。")
+    return 0 if result["stamped"] else 1
 
 
 STAGE_HEADING_RE = re.compile(r"(?m)^## ")
@@ -1430,15 +1931,29 @@ def iter_stages(playbook_text: str):
         yield title, block
 
 
+def stage_text(wf_dir: Path) -> str:
+    """playbook 加 references/stages/*.md；拆分的阶段手册也要参与统计和校验。"""
+    parts: list[str] = []
+    playbook = read_text(wf_dir / "references" / "playbook.md")
+    if playbook:
+        parts.append(playbook)
+    stages_dir = wf_dir / "references" / "stages"
+    if stages_dir.is_dir():
+        for path in sorted(stages_dir.glob("*.md")):
+            text = read_text(path)
+            if text:
+                parts.append(text)
+    return "\n\n".join(parts)
+
+
 def check_stages(wf_dir: Path) -> tuple[list[str], int]:
     """每个阶段至少要有一句判据；会等用户的地方要写停点。
 
     判据缺了，AI 只能自己脑补「算不算做完」；停点缺了，该问的地方会直接往下跑。
     只在 check --strict 时启用，避免给已有工作流制造日常噪音。
     """
-    playbook = wf_dir / "references" / "playbook.md"
-    text = read_text(playbook)
-    if text is None:
+    text = stage_text(wf_dir)
+    if not text:
         return [], 0
     notes: list[str] = []
     gaps = 0
@@ -1655,11 +2170,43 @@ def cmd_snapshot(args) -> int:
     return run_creator_script(args, args.target, "snapshot_skill.py", extra)
 
 
+def append_history(skill_dir: Path, version: str, reason: str) -> Path | None:
+    path = skill_dir / "sources.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    history = data.get("history")
+    if not isinstance(history, list):
+        history = []
+        data["history"] = history
+    history.append(
+        {
+            "date": today(),
+            "version": version or "",
+            "reason": " ".join(str(reason).split()),
+        }
+    )
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def cmd_bump(args) -> int:
+    skill_dir = resolve_target(args.target)
     extra = ["--bump", args.level]
     if args.write:
         extra.append("--write")
-    return run_creator_script(args, args.target, "version_skill.py", extra)
+    code = run_creator_script(args, args.target, "version_skill.py", extra)
+    if code == 0 and args.write and args.reason:
+        path = append_history(skill_dir, skill_version(skill_dir), args.reason)
+        if not args.json:
+            if path is None:
+                print("没有 sources.json，原因请写进 commit message 或维护记录。")
+            else:
+                print(f"已记入 {path} 的 history")
+    return code
 
 
 def cmd_validate(args) -> int:
@@ -1884,6 +2431,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check.set_defaults(func=cmd_check)
 
+    audit = sub.add_parser("audit", help="盘点工作流：版本、schema、提示与盖章状态")
+    audit.add_argument("workflow", nargs="?", help="不填则盘点全部")
+    audit.add_argument("--agent", default="codex")
+    audit.add_argument("--strict", action="store_true", help="待刷新/待盖章也算失败")
+    audit.set_defaults(func=cmd_audit)
+
+    usability = sub.add_parser("usability", help="好用检测：自动信号 + 三场试用卡")
+    usability.add_argument("workflow")
+    usability.add_argument("--agent", default="codex")
+    usability.set_defaults(func=cmd_usability)
+
+    stamp = sub.add_parser("stamp", help="审阅通过后记录 maker 版本与 schema")
+    stamp.add_argument("target")
+    stamp.add_argument("--note", help="这次审阅确认了什么")
+    stamp.add_argument("--force", action="store_true", help="阻断项未清也盖章（不建议）")
+    stamp.set_defaults(func=cmd_stamp)
+
     links = sub.add_parser("links", help="反查某个技能被哪些工作流引用")
     links.add_argument("skill", nargs="?")
     links.set_defaults(func=cmd_links)
@@ -1909,10 +2473,17 @@ def build_parser() -> argparse.ArgumentParser:
     snapshot.add_argument("--dry-run", action="store_true", help="只看计划，不写入")
     snapshot.set_defaults(func=cmd_snapshot)
 
-    bump = sub.add_parser("bump", help="按 SemVer 升工作流或技能的版本号（默认只预览）")
+    bump = sub.add_parser("bump", help="升工作流或技能的版本号（默认 patch，且只预览）")
     bump.add_argument("target", help="工作流名、技能名或目录")
-    bump.add_argument("level", choices=["major", "minor", "patch"])
+    bump.add_argument(
+        "level",
+        nargs="?",
+        default="patch",
+        choices=["major", "minor", "patch"],
+        help="默认 patch：每次 +0.0.1",
+    )
     bump.add_argument("--write", action="store_true", help="写入 SKILL.md")
+    bump.add_argument("--reason", help="这次改了什么；--write 时追加到 sources.json 的 history")
     bump.set_defaults(func=cmd_bump)
 
     return parser
@@ -1920,7 +2491,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if "--json" in raw[1:]:
+        raw = ["--json"] + [arg for arg in raw if arg != "--json"]
+    args = parser.parse_args(raw)
     try:
         return args.func(args)
     except SystemExit:

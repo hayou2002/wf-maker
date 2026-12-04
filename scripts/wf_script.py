@@ -281,10 +281,16 @@ def script_errors(root: Path, data: dict) -> tuple[list[str], list[str]]:
             if not match:
                 errors.append(f"{name}：owner {owner} 没有登记为依赖")
                 continue
-            skill_root = resolve_source_root(root, match.get("source", {}))
-            if skill_root is None:
-                errors.append(f"{name}：找不到 {owner} 的实际目录")
-                continue
+            if match.get("mode") == "bundle":
+                skill_root = root / match.get("bundle", {}).get("dir", "")
+                if not skill_root.is_dir():
+                    errors.append(f"{name}：内置副本目录丢失")
+                    continue
+            else:
+                skill_root = resolve_source_root(root, match.get("source", {}))
+                if skill_root is None:
+                    errors.append(f"{name}：找不到 {owner} 的实际目录")
+                    continue
             path = skill_root / entry
             label = f"{owner}/{entry}"
         else:
@@ -320,9 +326,19 @@ def script_errors(root: Path, data: dict) -> tuple[list[str], list[str]]:
         for path in scripts_dir.rglob("*"):
             if path.is_file() and path.suffix.lower() in {".py", ".ps1", ".mjs"}:
                 rel = path.relative_to(root).as_posix()
-                if rel not in registered:
+                if rel not in registered and not is_package_module(path, scripts_dir):
                     warnings.append(f"未登记脚本：{rel}")
     return errors, warnings
+
+
+def is_package_module(path: Path, scripts_dir: Path) -> bool:
+    """scripts/ 顶层是入口；带 __init__.py 的子目录视为内部包。"""
+    parent = path.parent
+    while parent != scripts_dir:
+        if (parent / "__init__.py").is_file():
+            return True
+        parent = parent.parent
+    return False
 
 
 def main() -> int:

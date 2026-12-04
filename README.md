@@ -1,5 +1,7 @@
 # wf-maker
 
+> 当前版本：`0.0.1`（2026-12-04）
+
 ![wf-maker 工作流示意:五步做成工作流,脚本只回读结论](assets/readme/hero.svg)
 
 把日常反复要走的流程,做成一个 `wf-` 开头的工作流 Skill,并负责它之后的更新、体检与脚本维护。
@@ -11,10 +13,11 @@
 | 你说 | 它走 |
 | --- | --- |
 | 「帮我创建成一个工作流 skill」 | 脚手架五步:出大纲 → 停下等你确认 → 查参考库与相关技能 → 定融合方式 → 生成骨架并登记 |
+| 「看看现有工作流有没有跟上」 | 盘点:列出 schema、maker、审阅日期和提示,标出待刷新 / 待盖章 |
 | 「更新 / 检查某个工作流」 | 维护:报出依赖漂移和脚本过时,再按流程改 |
 | 「这个技能能不能删 / 改名」 | 体检:反查它被哪些工作流引用,给出影响再动手 |
 
-## 六条原则
+## 十条原则
 
 1. **只登记引用,不抄正文。** 原技能更新后工作流照旧生效;真变了会报出来,由你决定改哪几条。
 2. **大纲先给人看。** 先出大纲、停下等确认,再填细节。不替你把流程定死。
@@ -22,6 +25,10 @@
 4. **确定的事交给脚本。** 重复、确定、可验证的步骤落进 `scripts/`,运行时只回读一行「结论 + 退出码」;旧了就按更新流程修,不靠人天天盯着。
 5. **关键动作先问。** 新建和改工作流直接做;隐藏技能、删除、覆盖、改技能管理器勾选,先说影响再等确认。
 6. **全局只留一行路由。** `wf.py route` 只写「场景 → 工作流路径」;细节留在工作流自己的 `SKILL.md`。
+7. **长期可维护。** 入口、playbook、habits 各有体量线;超了先减、再拆。用 `audit` 看谁没刷新,审阅后 `stamp`;超过 90 天会提示深审,深审前跑 `usability` 做三场试用,清单见 `references/governance.md`。
+8. **强调要变成约束。** 同一件事被强调两次,就升级成停点或检查;只复述不算执行。
+9. **加完回看体系。** 新增板块或文件后,检查定位、入口、顺序、重复和体量;只追加不算完成。
+10. **文件有固定去处。** 项目文件按五区放,交付不混过程;清理只动可重建文件并留回收路径;日志与版本记录各归一处。
 
 ## 生成的工作流长这样
 
@@ -31,6 +38,7 @@ wf-<名字>/
   references/
     playbook.md            阶段细节,先大纲后填充
     habits.md              你的注意事项与踩坑,可持续增长
+    constraints.md         用户强调与不可绕过的执行约束
     environment.md         环境清单,由工具生成
     sops/                  可选:特定场景的细化 SOP
   scripts/                 确定、重复、可验证的步骤(输出一行「结论 + 退出码」)
@@ -40,7 +48,15 @@ wf-<名字>/
 
 写作上守两条:给人看的,先讲人话,专业名词配解释;给 AI 看的规则句,一条一个动作、量化词写死、一处管一处。
 
+## 文件治理
+
+项目文件默认按五区:源文件 / `docs/` / `work/` / `outputs/` / `_temp/`;工作流目录只放技能文件。版本变化写 `CHANGELOG.md`,任务摘要写 `docs/开发日志.md`,关键取舍写 `docs/决策.md`。清理只动可重建文件,先列清单、进回收区、留 `manifest.jsonl`。细则见 `references/file-governance.md`。
+
 参考库是可选的共享能力,不为每个工作流复制链接或强迫小任务联网。目录、状态、费用、许可和更新规则见 `references/reference-libraries.md`。
+
+## 好用检测
+
+结构全绿不等于好用。`wf.py usability wf-xxx` 给出自动信号和三场试用卡:冷启动、典型任务、维护任务。六维评分和结论由真实任务证据填;总分低于 7 的,合并、重做或退役,不继续追加。细则见 `references/usability.md`。
 
 ## 自带工具
 
@@ -62,9 +78,20 @@ py -3 scripts/wf.py bundle wf-xxx 有仓库但确需快照 --snapshot  # 例外,
 py -3 scripts/wf.py route --write <全局 AGENTS.md>   # 只写「场景 → 工作流」
 py -3 scripts/wf.py check                 # 漂移检查 + 大纲缺项
 py -3 scripts/wf.py check wf-xxx --strict  # 阶段缺判据/停点也算阻断
+py -3 scripts/wf.py audit                 # 盘点全部工作流的 schema/maker/提示
+py -3 scripts/wf.py audit wf-xxx --strict # 待刷新/待盖章也算失败
+py -3 scripts/wf.py usability wf-xxx      # 好用检测:自动信号 + 三场试用卡
+py -3 scripts/wf.py stamp wf-xxx --note "确认了什么"  # 审阅后盖章，不改工作流版本
 py -3 scripts/wf.py validate wf-xxx       # 结构静态校验
 py -3 scripts/wf.py links oil-plan        # 反查:谁在用它
-py -3 scripts/wf.py snapshot / bump       # 改前存档、改后升版本
+py -3 scripts/wf.py env wf-xxx            # 重新生成环境清单
+py -3 scripts/wf.py show wf-xxx           # 看依赖解析后的实际路径
+py -3 scripts/wf.py config wf-xxx --needs "要定什么" --where "记在哪"
+py -3 scripts/wf.py unlink wf-xxx 技能名    # 引用改回不依赖
+py -3 scripts/wf.py unbundle wf-xxx 技能名  # 移除内置副本
+py -3 scripts/wf.py hide 技能名 --agent codex  # 先打印，不执行
+py -3 scripts/wf.py snapshot wf-xxx       # 改前存档
+py -3 scripts/wf.py bump wf-xxx --reason "改了什么" --write  # 只在改工作流内容时；默认 +0.0.1
 py -3 -m unittest discover -s scripts -p "test_*.py"   # 回归测试
 ```
 
@@ -80,7 +107,7 @@ py -3 -m unittest discover -s scripts -p "test_*.py"   # 回归测试
 py -3 scripts/wf.py build --spec my-workflow.json
 ```
 
-它会生成 `SKILL.md`、`playbook.md`、`habits.md`、`README.md`、`environment.md`
+它会生成 `SKILL.md`、`playbook.md`、`habits.md`、`constraints.md`、`README.md`、`environment.md`
 和额外文件，登记依赖，再自动跑 `check --strict` 和 `validate`。生成后只补领域内容，
 不再重复搭骨架。
 
@@ -101,9 +128,10 @@ npx skills add hayou2002/wf-maker
 - [wf-hana-app](https://github.com/hayou2002/wf-hana-app):Hana 扩展应用开发,从想法到上架
 - [wf-github-ops](https://github.com/hayou2002/wf-github-ops):本地 Git 整理与 GitHub 上传
 - [wf-design](https://github.com/hayou2002/wf-design):网页、界面、交互与视觉设计
+- [wf-office](https://github.com/hayou2002/wf-office):Word、PPT 与办公文档
 - [wf-vibecode](https://github.com/hayou2002/wf-vibecode):日常 Vibe Coding
 - [wf-dsh-plugin](https://github.com/hayou2002/wf-dsh-plugin):给 DeepSeek Harness 写插件
-- [wf-hana-to-dsh](https://github.com/hayou2002/wf-hana-to-dsh):把 Hana App 移植成 DSH 插件
+- [wf-dsh-to-hana](https://github.com/hayou2002/wf-dsh-to-hana):把 DSH 插件移植成 Hana 扩展应用
 - [wf-study](https://github.com/hayou2002/wf-study):学习与备考,按页取料
 - [wf-wps-kb](https://github.com/hayou2002/wf-wps-kb):WPS 个人知识库写入与读取
 

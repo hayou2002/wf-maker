@@ -53,6 +53,16 @@ class WfScriptTests(unittest.TestCase):
         with self.assertRaises(wf_script.ScriptError):
             wf_script.create_script(self.root, "bad-name", "检查示例")
 
+    def test_package_modules_do_not_need_registration(self):
+        package = self.root / "scripts" / "checks"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "helper.py").write_text("def check(): return True\n", encoding="utf-8")
+        (self.root / "scripts" / "loose.py").write_text("print('x')\n", encoding="utf-8")
+        _, warnings = wf_script.script_errors(self.root, wf_script.read_sources(self.root))
+        self.assertFalse(any("checks/helper.py" in item for item in warnings))
+        self.assertTrue(any("loose.py" in item for item in warnings))
+
     def test_legacy_script_skips_contract_but_still_checks_secret(self):
         script = self.root / "scripts" / "legacy.py"
         script.parent.mkdir()
@@ -77,6 +87,50 @@ class WfScriptTests(unittest.TestCase):
         script.write_text("KEY = 'sk-" + "a" * 30 + "'\n", encoding="utf-8")
         errors, _ = wf_script.script_errors(self.root, data)
         self.assertTrue(any("密钥" in item for item in errors))
+
+    def test_bundle_owner_resolves_from_vendor(self):
+        vendor = self.root / "vendor" / "dep" / "scripts"
+        vendor.mkdir(parents=True)
+        (vendor / "check.py").write_text(
+            "print('结论：通过（退出码 0：ok）')\n# --json\n",
+            encoding="utf-8",
+        )
+        data = {
+            "workflow": "wf-test",
+            "sources": [
+                {"name": "dep", "mode": "bundle", "bundle": {"dir": "vendor/dep"}}
+            ],
+            "scripts": [
+                {
+                    "name": "check",
+                    "entry": "scripts/check.py",
+                    "owner": "dep",
+                    "kind": "detector",
+                    "contract": "ok",
+                }
+            ],
+        }
+        errors, _ = wf_script.script_errors(self.root, data)
+        self.assertEqual(errors, [])
+
+    def test_bundle_owner_reports_missing_vendor(self):
+        data = {
+            "workflow": "wf-test",
+            "sources": [
+                {"name": "dep", "mode": "bundle", "bundle": {"dir": "vendor/missing"}}
+            ],
+            "scripts": [
+                {
+                    "name": "check",
+                    "entry": "scripts/check.py",
+                    "owner": "dep",
+                    "kind": "detector",
+                    "contract": "ok",
+                }
+            ],
+        }
+        errors, _ = wf_script.script_errors(self.root, data)
+        self.assertTrue(any("内置副本目录丢失" in error for error in errors))
 
 
 if __name__ == "__main__":
