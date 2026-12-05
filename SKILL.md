@@ -3,7 +3,7 @@ name: wf-maker
 description: "新建、更新或检查 wf- 工作流时先走这条：把反复出现的流程做成工作流 Skill，登记依赖、查漂移、管脚本。用户说「做成工作流 skill」「整理成一套流程」「更新/检查某个工作流」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流本身的业务；单个 Skill 的创建与整改交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.1"
+  version: "0.0.3"
 ---
 
 # wf-maker
@@ -51,7 +51,7 @@ py -3 scripts/wf.py scan --match "关键词"
 
 ## 创建：完整
 
-1. **出大纲**：5–9 个阶段，每阶段写清接手、交出、判据、停点；先用日常话写进 `playbook.md`，`SKILL.md` 只留阶段表。写完停下等确认。
+1. **出大纲**：5–9 个阶段，每阶段写清接手、交出、判据、停点；`SKILL.md` 只留阶段表，`playbook.md` 先按阶段写全。写完停下等确认。
 2. **查参考与候选**：先跑 `scan --match "reference-library 参考库"` 找本机共享库，没有就跳过；再列必用、可选、无关三档。提到的技能、路径、命令先实测，没跑过标「未验证」。
 3. **定融合方式**：默认引用；有 GitHub 上游不内置，确需快照才加 `--snapshot`；插件提供的只登记来源。把融合表给用户勾完再动手。
 4. **生成登记**：`wf.py build --spec` 一次生成并自检，规格见 [workflow-spec.example.json](assets/workflow-spec.example.json)；手工补依赖用 `link` / `bundle`；重复动作用 `script new`，复用已有脚本用 `script attach`；场景 SOP 只在用户点名时加进工作流的 sops 子目录。
@@ -59,12 +59,36 @@ py -3 scripts/wf.py scan --match "关键词"
 
 融合取舍见 [fusion-rules.md](references/fusion-rules.md)；文件结构与写作要求见 [workflow-format.md](references/workflow-format.md)。
 
+## 文档分层
+
+默认把每阶段的接手、步骤、交出、判据、停点写进 `playbook.md`。
+只有内容特别多的工作流才升级成索引模式：playbook 超过 300 行、阶段细节长期挤在一起，
+或同类经验已经在两个以上工作流重复出现。
+
+索引模式下，每类内容只有一个权威位置：
+
+- `SKILL.md`：选路、阶段表、红线；不写命令和领域知识。
+- `playbook.md`：阶段索引；一句话判据、细节跳转、停点。
+- 阶段文档：单个阶段的命令、失败处理和验收细节，放在工作流自己的 references 下。
+- 领域经验：放进该领域自己的库文档（如 `toast/HANA/docs/`），工作流只链接，不复制。
+- `habits.md` / `aftercare.md`：跨阶段红线与收尾清单。
+
+经验与库文档不属于工作流本体；工作流只负责在正确阶段指向它们。
+
+体量线是外置信号，不是删除指令。工作流内置的模板、脚本、经验变多时，先移到独立库
+或领域文档，再在对应阶段留入口；不要为了压行数删掉仍然有用的内容。
+
+任何会超过一屏的文档，开头先放「索引」，再写详细内容。新增 `references/` 文件后，
+必须能从 `SKILL.md` 直接到达，否则 `validate` 报 `reference-unreachable`。
+
 ## 维护
 
 - **发版**：`bump` 默认 +0.0.1，`--reason "..."` 记一条 `history`；对外发布再同步 Release（tag `vX.Y.Z`）。同一次维护批次只在收口 `bump` 一次，中间改多块也共用一个版本号。只是调用工作流做事、只读检查、只 `stamp` 审阅、只 `link` / `env` 刷新依赖基线，都不算改动，不升版。
 - **更新内容**：先评质量与重叠，再决定安装 / 提炼 / 取样 / 仅链接。
 - **漂移**：`check` 报哪个技能变了，读变更后问用户「哪几条要跟着改」，不自己改。
 - **改工作流**：先 `snapshot`，改完 `bump`，再跑 `check` 和 `validate`。
+- **改阶段**：同步阶段表、playbook 索引、阶段文档、habits、aftercare 与 README；同批次只升一次版。
+- **校验**：`reference-unreachable` 与 `readability.long-paragraph` 都按失败处理；Markdown 表格整块算一个段落。
 - **翻新**：`audit` 看 schema 落后与未盖章，修完 `stamp`；规则见 [lifecycle.md](references/lifecycle.md)。
 - **治理**：每月 `audit`，每季度或每用 10 次做一次深审；连续两次补同一处、体量接近上限、依赖连续漂移时进入翻新。清单见 [governance.md](references/governance.md)。
 - **好用检测**：深审或翻新前跑 `usability <工作流>`，做完三场试用再决定保留、改写、合并或退役；评分见 [usability.md](references/usability.md)。
