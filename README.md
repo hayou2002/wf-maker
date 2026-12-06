@@ -1,6 +1,6 @@
 # wf-maker
 
-> 当前版本：`0.0.3`（2026-12-06）
+> 当前版本：`0.0.4`（2026-12-06）
 
 ![wf-maker 工作流示意:五步做成工作流,脚本只回读结论](assets/readme/hero.svg)
 
@@ -73,7 +73,9 @@ py -3 scripts/wf.py build --spec assets/workflow-spec.example.json  # 按规格�
 py -3 scripts/wf.py script new wf-xxx --name quick_check --purpose "检查什么"
 py -3 scripts/wf.py script attach wf-xxx --skill kdocs --entry scripts/xxx.py --purpose "复用引用脚本"
 py -3 scripts/wf.py link wf-xxx oil-plan --uses "阶段 2:定档"
+py -3 scripts/wf.py link wf-xxx oil-plan --repo oil-oil/oil-dev-skills --subpath skills/oil-plan
 py -3 scripts/wf.py link wf-xxx oil-delegate --config "委派给哪个 CLI" --config-where "~/.oil-dev/preferences.md"
+py -3 scripts/wf.py source wf-xxx oil-plan --repo oil-oil/oil-dev-skills --subpath skills/oil-plan
 py -3 scripts/wf.py bundle wf-xxx 自建技能 --uses "阶段 3"
 py -3 scripts/wf.py bundle wf-xxx 有仓库但确需快照 --snapshot  # 例外,须显式确认
 py -3 scripts/wf.py route --write <全局 AGENTS.md>   # 只写「场景 → 工作流」
@@ -84,6 +86,10 @@ py -3 scripts/wf.py audit wf-xxx --strict # 待刷新/待盖章也算失败
 py -3 scripts/wf.py usability wf-xxx      # 好用检测:自动信号 + 三场试用卡
 py -3 scripts/wf.py stamp wf-xxx --note "确认了什么"  # 审阅后盖章，不改工作流版本
 py -3 scripts/wf.py validate wf-xxx       # 结构静态校验
+py -3 scripts/wf.py deps wf-xxx --bootstrap # 首次使用：全量探测并记状态
+py -3 scripts/wf.py deps wf-xxx --need 技能名 # 后续按需检查/补装
+py -3 scripts/wf.py deps wf-xxx --portable # 分享前：来源缺失也算失败
+py -3 scripts/wf.py deps wf-xxx --emit    # 生成可随工作流分发的 scripts/check_deps.py
 py -3 scripts/wf.py links oil-plan        # 反查:谁在用它
 py -3 scripts/wf.py env wf-xxx            # 重新生成环境清单
 py -3 scripts/wf.py show wf-xxx           # 看依赖解析后的实际路径
@@ -108,7 +114,7 @@ py -3 -m unittest discover -s scripts -p "test_*.py"   # 回归测试
 py -3 scripts/wf.py build --spec my-workflow.json
 ```
 
-它会生成 `SKILL.md`、`playbook.md`、`habits.md`、`constraints.md`、`README.md`、`environment.md`
+它会生成 `SKILL.md`、`playbook.md`、`habits.md`、`constraints.md`、`README.md`、`environment.md`、`scripts/check_deps.py`
 和额外文件，登记依赖，再自动跑 `check --strict` 和 `validate`。生成后只补领域内容，
 不再重复搭骨架。
 
@@ -123,6 +129,12 @@ npx skills add hayou2002/wf-maker
 ## 依赖
 
 本技能自身只依赖 Python 3。它引用 `oil-skill-creator`(建骨架、跑静态校验)和 `oil-plan`(先对话再落笔、定档)的做法,这两个技能可选:没装也能用,只是校验那一步要你自己跑。
+
+工作流依赖采用「首次主动、后续按需」：第一次用 `--bootstrap` 做全量探测，缺的提醒并安装；之后同一份依赖清单不重复扫，只有某一步真正用到依赖却发现没有时，才用 `--need 名字` 补装并复查。首次齐全只回一行，之后默认静默；`--quiet` 首次也静默。
+
+系统依赖只登记流程专用件（如 LibreOffice、FFmpeg、Windows-MCP、DSH、Hana），不登记 Git、Node.js、Python、浏览器、SSH 等通用运行时，避免把环境清单做成通用开发环境。
+
+找不到公开安装地址的技能优先用 `bundle` 内置；内置会排除凭据文件并改写本机路径，但真实 IP、主机名和账号仍需人工改成占位符，私人信息只留本机。
 
 ## 同系列
 

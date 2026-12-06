@@ -2,6 +2,25 @@
 
 版本体系统一从 `0.0.1` 起算；这里只记 maker 自身的实质改动。
 
+## 0.0.4
+
+- 新增 `deps` 依赖体检：缺失、版本不符、可更新、来源缺失；`--bootstrap` 首次全量探测，`--need` 后续按需补装，`--portable` 分享前检查，`--emit` 生成可分发检查器。
+- 新增「首次主动、后续按需」使用模型：首次检查后把状态记到本机，之后同一份依赖清单不重复全量扫描；齐全时默认静默，只有真正缺依赖或用到发现缺失时才提醒。
+- `deps --fix` 支持逐项确认后自动安装，装完自动复查；非交互环境用 `--yes` 显式批量执行。
+- `new` / `build` 默认生成 `scripts/check_deps.py`；旧工作流用 `deps --emit` 补。
+- 依赖来源升级为完整登记：`source.repo` / `subpath` / `commit` / `version` / `url` / `install` / `private`；系统依赖补 `version` / `url` / `latest`。
+- 新增 `source` 子命令补来源；`link` 支持 `--repo` / `--subpath` / `--url` / `--install` / `--version` / `--private`，本机没装也能先登记来源。
+- `check` 增加 `--sources`（只提示）与 `--portable`（来源缺失阻断）；默认不再重复刷来源提示，`audit` 仍会统计。
+- 依赖解析在登记路径失效时按名字兜底，安装到别的技能根目录也能找到，避免误报缺失。
+- `environment.md` 增加「开工前自检」「来源缺失」两节，并写清首次 `--bootstrap`、后续 `--need` 的用法。
+- 文档拆出 [sources.md](sources.md) 与 [dependencies.md](dependencies.md)，`workflow-format.md` 回到 300 行内。
+- 明确系统依赖只登记流程专用件（LibreOffice、FFmpeg、Windows-MCP 等），不登记 Git、Node.js、Python、浏览器、SSH 等通用运行时。
+- 明确「无公开来源优先内置」：`bundle` 默认排除凭据文件、改写本机路径；内置后仍需人工把真实 IP、主机名和账号改成占位符，私人信息只留本机。
+- `source_gap` 把 `bundle` 视为可复现已通过分享检查，不再要求外部安装源。
+- `deps --portable` 不再触发安装询问；非交互环境不会因等待确认而崩溃。
+- 修正带 `v` 前缀的版本解析（`v24.13.1` 不再被误读成 `13.1`）。
+- 回归测试补依赖来源、首次状态、按需检查、检查器编译、`link --repo`、版本解析与内置来源，共 58 条全部通过。
+
 ## 0.0.3
 
 - 维护闭环补充「运行时未加载」：文件更新后要确认宿主重新加载了新版本，

@@ -8,11 +8,16 @@
 """
 
 import importlib.util
+import argparse
+import contextlib
+import io
 import json
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("wf.py")
 SPEC = importlib.util.spec_from_file_location("wf_under_test", SCRIPT)
@@ -468,6 +473,181 @@ class ManagementTest(unittest.TestCase):
         result = wf.stamp_workflow(wf_dir, "不该通过")
         self.assertFalse(result["stamped"])
         self.assertGreaterEqual(result["blocking"], 1)
+
+
+class DependencySourceTest(unittest.TestCase):
+    def test_local_only_source_is_a_gap(self):
+        entry = {"name": "demo", "source": {"kind": "local", "root": "shared", "rel": "demo"}}
+        self.assertIn("只登记了本机路径", wf.source_gap(entry))
+
+    def test_repo_url_install_and_private_are_complete(self):
+        for source in (
+            {"kind": "github", "repo": "owner/repo"},
+            {"kind": "url", "url": "https://example.com/demo"},
+            {"kind": "local", "install": "npx --yes skills add owner/repo"},
+            {"kind": "local", "private": True},
+            {"kind": "plugin", "provider": "demo"},
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(wf.source_gap({"name": "demo", "source": source}), "")
+
+    def test_install_command_prefers_explicit_and_github(self):
+        self.assertEqual(
+            wf.install_command({"name": "demo", "source": {"install": "custom install"}}),
+            "custom install",
+        )
+        command = wf.install_command(
+            {"name": "demo", "source": {"kind": "github", "repo": "owner/repo", "subpath": "skills/demo"}}
+        )
+        self.assertIn("npx --yes skills add owner/repo", command)
+        self.assertIn("--skill demo", command)
+        self.assertIn("未登记来源", wf.install_command({"name": "demo", "source": {"kind": "local"}}))
+
+    def test_render_env_surfaces_source_gaps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = Path(tmp)
+            data = {
+                "workflow": "wf-demo",
+                "sources": [
+                    {"name": "demo", "mode": "reference", "source": {"kind": "local", "root": "shared", "rel": "demo"}}
+                ],
+                "system": [{"name": "Python", "purpose": "test", "check": "py -3 --version"}],
+            }
+            text, _ = wf.render_env(wf_dir, data)
+            self.assertIn("来源缺失", text)
+            self.assertIn("check_deps.py --bootstrap", text)
+            self.assertIn("Python", text)
+
+
+class DependencyCommandTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def make_wf(self) -> Path:
+        wf_dir = self.root / "wf-demo"
+        wf_dir.mkdir()
+        data = {
+            "workflow": "wf-demo",
+            "status": "active",
+            "sources": [],
+            "system": [
+                {
+                    "name": "Python",
+                    "purpose": "test",
+                    "check": f'"{sys.executable}" --version',
+                    "install": f'"{sys.executable}" --version',
+                    "url": "https://www.python.org/downloads/",
+                }
+            ],
+        }
+        (wf_dir / "sources.json").write_text(json.dumps(data), encoding="utf-8")
+        return wf_dir
+
+    def args(self, wf_dir: Path, **overrides):
+        values = {
+            "workflow": str(wf_dir),
+            "emit": False,
+            "json": False,
+            "bootstrap": False,
+            "force": False,
+            "need": None,
+            "offline": True,
+            "no_run": False,
+            "timeout": 10,
+            "fix": False,
+            "upgrade": False,
+            "yes": True,
+            "portable": False,
+            "quiet": False,
+            "verbose": False,
+        }
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def run_deps(self, wf_dir: Path, **overrides):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = wf.cmd_deps(self.args(wf_dir, **overrides))
+        return code, output.getvalue()
+
+    def test_bootstrap_writes_state_and_skips_next_run(self):
+        wf_dir = self.make_wf()
+        with mock.patch.object(wf, "state_dir", lambda: self.root / "state"):
+            first_code, first_output = self.run_deps(wf_dir, bootstrap=True)
+            self.assertEqual(first_code, 0)
+            self.assertIn("依赖齐全", first_output)
+            self.assertTrue(list((self.root / "state").glob("wf-demo-*.json")))
+            with mock.patch.object(wf, "dependency_rows", wraps=wf.dependency_rows) as rows_mock:
+                second_code, second_output = self.run_deps(wf_dir, bootstrap=True)
+                self.assertEqual(second_code, 0)
+                self.assertEqual(rows_mock.call_count, 0)
+            self.assertIn("环境已就绪", second_output)
+
+    def test_need_existing_and_unknown(self):
+        wf_dir = self.make_wf()
+        code, output = self.run_deps(wf_dir, need=["Python"])
+        self.assertEqual(code, 0)
+        self.assertIn("正常", output)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            code, _ = self.run_deps(wf_dir, need=["nope"])
+        self.assertEqual(code, 2)
+        self.assertIn("没有找到依赖", errors.getvalue())
+
+    def test_portable_checker_compiles_and_has_smart_modes(self):
+        source = wf.portable_checker_source()
+        compile(source, "check_deps.py", "exec")
+        for token in ("--bootstrap", "--need", "--portable", "结论：", "退出码"):
+            self.assertIn(token, source)
+
+    def test_link_can_register_missing_skill_with_repo(self):
+        wf_dir = self.make_wf()
+        args = argparse.Namespace(
+            workflow=str(wf_dir),
+            skill="demo",
+            mode="reference",
+            provider=None,
+            uses="test",
+            credentials=None,
+            config=None,
+            config_where=None,
+            config_status=None,
+            repo="owner/repo",
+            subpath="skills/demo",
+            url=None,
+            install=None,
+            source_version="v1.2.3",
+            private=False,
+            json=True,
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = wf.cmd_link(args)
+        self.assertEqual(code, 0)
+        data = json.loads((wf_dir / "sources.json").read_text(encoding="utf-8"))
+        source = data["sources"][0]["source"]
+        self.assertEqual(source["repo"], "owner/repo")
+        self.assertEqual(source["subpath"], "skills/demo")
+        self.assertEqual(source["version"], "v1.2.3")
+
+
+class VersionParseTest(unittest.TestCase):
+    def test_v_prefix_is_stripped(self):
+        self.assertEqual(wf.extract_version("v24.13.1"), "24.13.1")
+        self.assertTrue(wf.version_matches("22+", "v24.13.1"))
+
+    def test_plain_tool_output(self):
+        self.assertEqual(wf.extract_version("LibreOffice 24.8.4"), "24.8.4")
+
+
+class SourceGapTest(unittest.TestCase):
+    def test_bundle_is_reproducible(self):
+        entry = {"name": "demo", "mode": "bundle", "source": {"kind": "library"}}
+        self.assertEqual(wf.source_gap(entry), "")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 
 ## 目录
 
-本文 13 节：目录结构 · SKILL.md 要写什么 · 文档分层与索引 · 写作要求（见 writing.md） · 脚本与检测器 · 场景 SOP（可选） · 信息架构 · 参考库 · 版本号与升版 · 触发描述怎么写 · sources.json 字段 · 内置副本的规矩 · draft 与转正。
+本文 14 节：目录结构 · SKILL.md 要写什么 · 文档分层与索引 · 写作要求（见 writing.md） · 脚本与检测器 · 场景 SOP（可选） · 信息架构 · 参考库 · 版本号与升版 · 触发描述怎么写 · sources.json 字段 · 依赖体检（见 dependencies.md） · 内置副本的规矩 · draft 与转正。
 
 ## 目录结构
 
@@ -24,6 +24,7 @@ wf-<名字>/
       _template.md             # 新增 SOP 的骨架
       <场景>.md                # 一份 SOP 只写一个场景
   scripts/                     # 确定、重复、可验证的步骤（契约见「脚本与检测器」）
+    check_deps.py              # 默认生成：首次全量、之后按需的依赖检查器
   sources.json                 # 机器读的引用登记
   vendor/<技能名>/             # 内置副本，只有没上游来源的技能才放这里
 ```
@@ -223,60 +224,12 @@ py -3 <wf-maker>/scripts/wf.py script attach wf-名字 --skill <引用技能> --
 
 ## sources.json 字段
 
-```json
-{
-  "workflow": "wf-例子",
-  "title": "例子",
-  "route": "一句话场景关键词,供全局路由使用",
-  "status": "draft",
-  "created": "2026-01-01",
-  "updated": "2026-01-01",
-  "schema": 2,
-  "maker": "0.14.2",
-  "reviewed": "2026-01-01",
-  "env_digest": "…",
-  "system": [
-    {
-      "name": "LibreOffice",
-      "purpose": "PPTX 逐页渲染与双端视觉核验",
-      "install": "winget install --id TheDocumentFoundation.LibreOffice -e",
-      "check": "soffice --version"
-    }
-  ],
-  "sources": [
-    {
-      "name": "oil-plan",
-      "mode": "reference",
-      "source": { "kind": "github", "repo": "owner/repo", "subpath": "skills/oil-plan", "root": "library", "rel": "oil-plan" },
-      "recorded": "2026-01-01",
-      "digest": "sha256:…",
-      "files": { "SKILL.md": "sha256:…" },
-      "uses": "阶段 2：写方案",
-      "credentials": "需要什么、放在哪",
-      "config": "需要用户本人定什么",
-      "config_where": "~/.oil-dev/preferences.md",
-      "config_status": "needs-setup"
-    }
-  ]
-}
-```
+依赖清单的完整字段、示例和哈希规则见 [sources.md](sources.md)。
 
-- `mode`：`reference` 引用、`bundle` 内置、`inline` 只写步骤（记一笔「这个技能不参与」）。由插件提供、本机技能目录里没有的技能也记成 `inline`，`source` 写成 `{"kind": "plugin", "provider": "插件名"}`，只进环境清单，不比对哈希。
-- `snapshot`：仅用于「明知有 GitHub 上游仍要内置」的例外；`true` 表示确认做不跟上游同步的快照。`check` 对内置了副本（`bundle` 或自定义 `vendor`）又没这个标记的 GitHub 来源直接报阻断。
-- `source.root` + `source.rel`：技能根目录代号加相对路径。不写绝对路径，换机器时由脚本重新解析。
-- `digest` 与 `files`：登记当时的内容哈希，`check` 靠它报漂移。`inline` 不记哈希。
-- `bundle`：内置时额外记录 `dir`、`entry`、`excluded`、`rewrites`、`digest`。
-- 文件多过 60 个时只存 `file_count`，不存逐文件哈希，输出仍然够用。
+## 依赖体检与来源完整性
 
-手工改 `sources.json` 后跑一次 `wf.py env` 刷新清单。
-
-- `route`:一句场景关键词,`wf.py route` 用它生成全局 `AGENTS.md` 的「场景 → 工作流」列表。不写长描述。
-- `schema` / `maker` / `reviewed`:工作流结构版本、最后一次审阅它的 maker 版本、审阅日期。`audit` 用它们判断待刷新 / 待盖章,`stamp` 负责写入。
-- `system`:不是技能、但流程离不开的本机依赖。每项写 `name` / `purpose` / `install` / `check`;`wf.py env` 会生成「系统依赖」表,刷新环境清单时不会丢。没有系统依赖就不写这个字段。
-- `config` / `config_where` / `config_status`:需要用户本人配置的事项、记在哪、是否已完成。`config_status` 只写 `needs-setup` 或 `done`;结果写进工作流 `habits.md`、本机偏好或项目 `AGENTS.md`,不改上游技能文件。
-- `history`:可选;每次实质改动一条 `{date, version, reason}`,由 `wf.py bump --reason` 追加。只记决定,不抄 diff。
-
-- 工作流级的同类字段放在 `sources.json` 顶层,用 `wf.py config <工作流> --needs "..." --where "..."` 登记;环境清单里渲染成 `(工作流)` 一行。
+每个依赖都要写清是什么、从哪来、什么版本、怎么装、怎么验。
+首次主动探测、后续按需补装、来源完整性与分享前检查，见 [dependencies.md](dependencies.md)。
 
 ## 内置副本的规矩
 

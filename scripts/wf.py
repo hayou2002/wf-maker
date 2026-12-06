@@ -10,14 +10,20 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
-from datetime import date
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime
 from pathlib import Path
 
 WF_PREFIX = "wf-"
+MAKER_ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^wf-[a-z0-9]+(?:-[a-z0-9]+)*$")
 SKIP_DIRS = {
     ".git",
@@ -376,10 +382,17 @@ def resolve_entry(entry: dict) -> Path | None:
     source = entry.get("source", {}) or {}
     roots = discover_roots()
     root = roots.get(source.get("root") or entry.get("root", ""))
-    if root is None:
-        return None
     rel = source.get("rel") or entry.get("rel") or entry.get("name", "")
-    return root / rel
+    candidate = root / rel if root else None
+    if candidate is not None and candidate.exists():
+        return candidate
+    # 安装器可能把技能放到别的根目录；按名字兜底找一次，避免误报缺失。
+    name = entry.get("name", "")
+    if name:
+        for record in scan_skills():
+            if record["name"] == name:
+                return Path(record["path"])
+    return candidate
 
 
 def bundle_dir_of(wf_dir: Path, entry: dict) -> Path | None:
@@ -461,20 +474,1180 @@ def refresh_env(wf_dir: Path, quiet: bool = False) -> dict:
 
 
 def install_command(entry: dict) -> str:
-    source = entry.get("source", {})
+    source = entry.get("source", {}) or {}
+    if entry.get("mode") == "bundle" or entry.get("vendor"):
+        bundle = entry.get("bundle") or {}
+        target = bundle.get("dir") or entry.get("vendor", {}).get("dir") or "vendor/"
+        return f"随工作流内置（{target}）"
+    if source.get("install"):
+        return str(source["install"]).strip()
     if source.get("kind") == "github":
         repo = source.get("repo", "")
         skill = entry.get("name", "")
         if not repo:
             return f"从 magpie 图库安装 {skill}"
         if source.get("subpath"):
-            return f"npx skills add {repo} --skill {skill}"
-        return f"npx skills add {repo}"
+            return f"npx --yes skills add {repo} --skill {skill}"
+        return f"npx --yes skills add {repo}"
+    if source.get("url"):
+        return f"打开 {source['url']} 按说明安装"
     if source.get("kind") == "folder":
-        return f"来自本机目录 {source.get('dir', '')}"
+        return f"来自本机目录 {source.get('dir', '')}（需随工作流提供）"
     if source.get("kind") == "plugin":
         return f"安装插件 {source.get('provider', '')}"
-    return "随本机技能目录同步（无上游仓库）"
+    if source.get("private"):
+        return "私有依赖，不随工作流分发"
+    return "⚠ 未登记来源，其他人无法安装"
+
+
+def source_origin(source: dict) -> str:
+    """把来源整理成一个可点击或可复制的地址。"""
+    source = source or {}
+    repo = str(source.get("repo") or "").strip()
+    if repo:
+        url = str(source.get("url") or f"https://github.com/{repo}").strip()
+        subpath = str(source.get("subpath") or "").strip()
+        if subpath and "github.com" in url and "/tree/" not in url:
+            url = f"{url.rstrip('/')}/tree/HEAD/{subpath}"
+        return url
+    return str(source.get("url") or "").strip()
+
+
+def source_gap(entry: dict) -> str:
+    """依赖是否缺来源；返回空串表示可以复现。"""
+    if entry.get("mode") == "bundle" or entry.get("vendor"):
+        return ""
+    source = entry.get("source", {}) or {}
+    if source.get("private"):
+        return ""
+    if source.get("repo") or source.get("url") or source.get("install"):
+        return ""
+    if source.get("kind") == "plugin":
+        return ""
+    name = entry.get("name", "（未命名）")
+    return (
+        f"{name} 只登记了本机路径，没有仓库、网址或安装命令。"
+        "其他人拿到工作流后不知道去哪安装。"
+    )
+
+
+def source_label(entry: dict) -> str:
+    source = entry.get("source", {}) or {}
+    if entry.get("mode") == "bundle" or entry.get("vendor"):
+        return "内置副本"
+    if source.get("repo"):
+        label = f"GitHub {source['repo']}"
+        if source.get("subpath"):
+            label += f" › {source['subpath']}"
+        return label
+    if source.get("url"):
+        return str(source["url"])
+    if source.get("install"):
+        return "自定义安装命令"
+    if source.get("kind") == "plugin":
+        return f"插件 {source.get('provider', '')}"
+    if source.get("private"):
+        return "私有依赖（不分发）"
+    return "⚠ 未登记来源"
+
+
+def dependency_manifest(data: dict) -> dict:
+    """只保留会影响安装/版本的字段，用来判断依赖清单有没有变。"""
+    sources = []
+    for entry in data.get("sources", []) or []:
+        if not isinstance(entry, dict):
+            continue
+        source = entry.get("source", {}) or {}
+        sources.append({
+            "name": entry.get("name", ""),
+            "mode": entry.get("mode", ""),
+            "repo": source.get("repo", ""),
+            "subpath": source.get("subpath", ""),
+            "url": source.get("url", ""),
+            "install": source.get("install", ""),
+            "version": source.get("version", ""),
+            "private": bool(source.get("private")),
+            "root": source.get("root", ""),
+            "rel": source.get("rel", ""),
+        })
+    system = []
+    for item in data.get("system", []) or []:
+        if not isinstance(item, dict):
+            continue
+        system.append({
+            key: item.get(key, "")
+            for key in ("name", "version", "url", "install", "check", "latest")
+        })
+    return {"sources": sources, "system": system}
+
+
+def dependency_digest(data: dict) -> str:
+    payload = json.dumps(dependency_manifest(data), ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def state_dir() -> Path:
+    return home() / ".config" / "wf-maker" / "state"
+
+
+def state_file(wf_dir: Path) -> Path:
+    key = hashlib.sha256(str(wf_dir.resolve()).encode("utf-8")).hexdigest()[:12]
+    return state_dir() / f"{wf_dir.name}-{key}.json"
+
+
+def read_state(wf_dir: Path) -> dict:
+    path = state_file(wf_dir)
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def write_state(wf_dir: Path, data: dict, rows: list[dict], blocking: int) -> dict:
+    missing = [row["name"] for row in rows if row.get("status") == "missing"]
+    payload = {
+        "workflow": data.get("workflow") or wf_dir.name,
+        "manifest_digest": dependency_digest(data),
+        "checked_at": datetime.now().isoformat(timespec="seconds"),
+        "status": "ready" if not blocking else "incomplete",
+        "missing": missing,
+    }
+    path = state_file(wf_dir)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    return payload
+
+
+SHELL_COMMANDS = {
+    "7z",
+    "bash",
+    "cargo",
+    "choco",
+    "cmd",
+    "curl",
+    "dsh",
+    "dotnet",
+    "git",
+    "get-command",
+    "go",
+    "hana",
+    "magpie",
+    "node",
+    "npm",
+    "npx",
+    "pip",
+    "pipx",
+    "powershell",
+    "pwsh",
+    "py",
+    "python",
+    "python3",
+    "scoop",
+    "sh",
+    "tar",
+    "test-path",
+    "unzip",
+    "uv",
+    "where",
+    "where.exe",
+    "winget",
+}
+
+
+def looks_like_command(text: str) -> bool:
+    """判断 sources.json 里的一条命令是否能直接执行，而不是一句说明。"""
+    text = str(text or "").strip()
+    if not text:
+        return False
+    if text.startswith(("确认", "检查", "确保", "看 ", "打开", "人工", "手动", "需要")):
+        return False
+    first = text.split()[0].strip("\"'")
+    if first.startswith("&"):
+        first = first[1:].strip("\"'")
+    if "=" in first and not first.startswith(("$", "%")):
+        parts = text.split()
+        first = parts[1].strip("\"'") if len(parts) > 1 else ""
+    if not first:
+        return False
+    if first.lower() in SHELL_COMMANDS:
+        return True
+    if shutil.which(first):
+        return True
+    path = Path(first)
+    return path.is_file()
+
+
+def _is_powershell_command(command: str) -> bool:
+    lowered = command.lower()
+    return (
+        "test-path" in lowered
+        or "$env:" in lowered
+        or "get-" in lowered
+        or "set-" in lowered
+        or "join-path" in lowered
+        or "resolve-path" in lowered
+        or lowered.endswith(".ps1")
+    )
+
+
+def run_shell_command(command: str, timeout: int = 15) -> tuple[int | None, str]:
+    """执行检查或安装命令；不可执行时返回 (None, "")。"""
+    if not looks_like_command(command):
+        return None, ""
+    args: str | list[str]
+    if _is_powershell_command(command):
+        shell = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
+        args = [shell, "-NoProfile", "-Command", command]
+        use_shell = False
+    else:
+        args = command
+        use_shell = True
+    try:
+        proc = subprocess.run(
+            args,
+            shell=use_shell,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+        return proc.returncode, (proc.stdout + proc.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, str(exc)
+
+
+VERSION_RE = re.compile(
+    r"(?:^|[^0-9A-Za-z])(?:v)?(\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z.-]+)?)",
+    re.IGNORECASE,
+)
+
+
+def extract_version(text: str) -> str:
+    match = VERSION_RE.search(str(text or ""))
+    return match.group(1) if match else ""
+
+
+def version_tuple(value: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", str(value or ""))[:3])
+
+
+def version_matches(expected: str, actual: str) -> bool:
+    expected = str(expected or "").strip()
+    actual = str(actual or "").strip()
+    if not expected or not actual:
+        return True
+    expected_version = extract_version(expected) or expected.lstrip("vV=").strip()
+    actual_version = extract_version(actual) or actual.lstrip("vV=").strip()
+    if not expected_version or not actual_version:
+        return True
+    if any(token in expected for token in ("+", "以上", ">=")):
+        return version_tuple(actual_version) >= version_tuple(expected_version)
+    if any(token in expected for token in ("<", "以下")):
+        return version_tuple(actual_version) <= version_tuple(expected_version)
+    return (
+        actual_version == expected_version
+        or actual_version.startswith(expected_version + ".")
+        or expected_version.startswith(actual_version + ".")
+    )
+
+
+def github_headers() -> dict[str, str]:
+    headers = {
+        "User-Agent": "wf-maker-deps",
+        "Accept": "application/vnd.github+json",
+    }
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def github_json(url: str, timeout: int = 6):
+    try:
+        request = urllib.request.Request(url, headers=github_headers())
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = response.read().decode("utf-8", "replace")
+        return json.loads(payload)
+    except (OSError, ValueError, urllib.error.URLError, TimeoutError):
+        return None
+
+
+def github_latest_commit(repo: str, subpath: str = "", timeout: int = 6) -> dict | None:
+    if not repo:
+        return None
+    url = f"https://api.github.com/repos/{repo}/commits?per_page=1"
+    if subpath:
+        url += "&path=" + urllib.parse.quote(subpath)
+    payload = github_json(url, timeout)
+    if not isinstance(payload, list) or not payload:
+        return None
+    item = payload[0] if isinstance(payload[0], dict) else {}
+    commit = item.get("commit", {}) if isinstance(item.get("commit"), dict) else {}
+    committer = commit.get("committer", {}) if isinstance(commit.get("committer"), dict) else {}
+    return {
+        "sha": str(item.get("sha") or ""),
+        "date": str(committer.get("date") or ""),
+        "message": str(commit.get("message") or "").splitlines()[0] if commit.get("message") else "",
+    }
+
+
+def github_repo_from_url(url: str) -> str:
+    match = re.search(r"github\.com[/:]([^/\s]+/[^/\s#?]+)", str(url or ""), re.IGNORECASE)
+    return match.group(1).removesuffix(".git") if match else ""
+
+
+def github_latest_release(url: str, timeout: int = 6) -> dict | None:
+    repo = github_repo_from_url(url)
+    if not repo:
+        return None
+    payload = github_json(f"https://api.github.com/repos/{repo}/releases/latest", timeout)
+    if isinstance(payload, dict) and payload.get("tag_name"):
+        return {
+            "version": str(payload.get("tag_name") or ""),
+            "date": str(payload.get("published_at") or ""),
+        }
+    commit = github_latest_commit(repo, timeout=timeout)
+    if commit:
+        return {"version": commit["sha"][:12], "date": commit.get("date", "")}
+    return None
+
+
+def skill_dependency_row(
+    wf_dir: Path,
+    entry: dict,
+    roots: dict[str, Path],
+    *,
+    offline: bool = False,
+    timeout: int = 6,
+) -> dict:
+    source = entry.get("source", {}) or {}
+    name = str(entry.get("name") or "")
+    mode = str(entry.get("mode") or "")
+    path: Path | None = None
+    if mode == "inline" and not entry.get("vendor"):
+        path = None
+    elif mode == "bundle":
+        path = bundle_dir_of(wf_dir, entry)
+    elif entry.get("vendor"):
+        vendor_dir = str(entry.get("vendor", {}).get("dir") or "")
+        path = wf_dir / vendor_dir if vendor_dir else None
+    else:
+        path = resolve_entry(entry)
+    installed = bool(path and path.exists())
+    installed_version = skill_version(path) if installed and path.is_dir() else ""
+    expected_version = str(source.get("version") or "").strip()
+    latest = ""
+    latest_state = ""
+    if not offline and source.get("repo"):
+        info = github_latest_commit(
+            str(source.get("repo") or ""),
+            str(source.get("subpath") or ""),
+            timeout,
+        )
+        if info and info.get("sha"):
+            latest = info["sha"][:12]
+            recorded = str(source.get("commit") or "").strip()
+            if recorded:
+                latest_state = (
+                    "up-to-date"
+                    if info["sha"].startswith(recorded) or recorded.startswith(info["sha"][: len(recorded)])
+                    else "outdated"
+                )
+            else:
+                latest_state = "unpinned"
+    status = "ok"
+    notes: list[str] = []
+    if source.get("repo") and not source.get("commit") and not expected_version:
+        notes.append("未锁定提交或版本，无法判断是否最新")
+    if mode == "inline" and source.get("kind") == "plugin":
+        status = "manual"
+        notes.append("由插件提供，脚本无法确认安装状态")
+    elif mode == "inline" and not entry.get("vendor"):
+        status = "source-missing" if source_gap(entry) else "manual"
+        notes.append("只登记步骤，不要求本机安装这个技能")
+    elif not installed:
+        status = "missing"
+    elif expected_version and installed_version and not version_matches(expected_version, installed_version):
+        status = "version-mismatch"
+    elif source_gap(entry):
+        status = "source-missing"
+    elif latest_state == "outdated":
+        status = "outdated"
+    install = install_command(entry)
+    return {
+        "kind": "skill",
+        "name": name,
+        "mode": mode,
+        "purpose": str(entry.get("uses") or ""),
+        "path": str(path) if path else "",
+        "installed": installed,
+        "installed_version": installed_version,
+        "expected_version": expected_version,
+        "latest": latest,
+        "latest_state": latest_state,
+        "source": source_origin(source),
+        "source_label": source_label(entry),
+        "source_complete": not bool(source_gap(entry)),
+        "install": install,
+        "install_auto": looks_like_command(install),
+        "status": status,
+        "notes": notes,
+    }
+
+
+def system_dependency_row(
+    item: dict,
+    *,
+    offline: bool = False,
+    run_checks: bool = True,
+    timeout: int = 15,
+) -> dict:
+    name = str(item.get("name") or "").strip()
+    check = str(item.get("check") or "").strip()
+    install = str(item.get("install") or "").strip()
+    expected_version = str(item.get("version") or "").strip()
+    output = ""
+    present: bool | None = None
+    if run_checks and check:
+        code, output = run_shell_command(check, timeout)
+        if code is not None:
+            present = code == 0
+    actual_version = extract_version(output) if output else ""
+    version_ok = version_matches(expected_version, actual_version) if expected_version and actual_version else True
+    latest = ""
+    latest_cmd = str(item.get("latest") or "").strip()
+    if not offline:
+        if latest_cmd and looks_like_command(latest_cmd):
+            code, latest_output = run_shell_command(latest_cmd, timeout)
+            if code == 0:
+                latest = extract_version(latest_output) or latest_output.splitlines()[0][:60]
+        elif item.get("url"):
+            release = github_latest_release(str(item["url"]), timeout)
+            if release:
+                latest = str(release.get("version") or "")
+    source = str(item.get("url") or item.get("repo") or "").strip()
+    status = "ok"
+    notes: list[str] = []
+    if not expected_version:
+        notes.append("未登记版本，无法判断是否过旧")
+    if present is False:
+        status = "missing"
+    elif expected_version and actual_version and not version_ok:
+        status = "version-mismatch"
+    elif latest and actual_version and not version_matches(latest, actual_version):
+        status = "outdated"
+    elif present is None:
+        status = "manual"
+        notes.append("没有可执行的检查命令，需要人工确认")
+    if not install and not source:
+        status = "source-missing" if status == "ok" else status
+        notes.append("缺安装方式或来源网址")
+    return {
+        "kind": "system",
+        "name": name,
+        "mode": "system",
+        "purpose": str(item.get("purpose") or ""),
+        "path": "",
+        "installed": present,
+        "installed_version": actual_version,
+        "expected_version": expected_version,
+        "latest": latest,
+        "latest_state": "outdated" if status == "outdated" else "",
+        "source": source,
+        "source_label": source or "⚠ 未登记来源",
+        "source_complete": bool(install or source),
+        "install": install or "⚠ 未登记安装方式",
+        "install_auto": looks_like_command(install),
+        "status": status,
+        "notes": notes,
+    }
+
+
+def dependency_rows(
+    wf_dir: Path,
+    data: dict,
+    *,
+    offline: bool = False,
+    run_checks: bool = True,
+    timeout: int = 15,
+) -> list[dict]:
+    roots = discover_roots()
+    rows: list[dict] = []
+    for entry in data.get("sources", []):
+        if not isinstance(entry, dict):
+            continue
+        rows.append(skill_dependency_row(wf_dir, entry, roots, offline=offline, timeout=min(timeout, 10)))
+    for item in data.get("system") or []:
+        if not isinstance(item, dict):
+            continue
+        rows.append(system_dependency_row(item, offline=offline, run_checks=run_checks, timeout=timeout))
+    return [row for row in rows if row.get("name")]
+
+
+STATUS_LABELS = {
+    "ok": "正常",
+    "missing": "缺失",
+    "outdated": "可更新",
+    "version-mismatch": "版本不符",
+    "source-missing": "来源缺失",
+    "manual": "人工确认",
+}
+
+
+def portable_checker_source() -> str:
+    """生成可随工作流分发的独立依赖检查器。"""
+    return '''#!/usr/bin/env python3
+"""依赖自检（由 wf-maker 生成，勿手改）。
+
+检查 sources.json 里登记的技能路径、系统依赖和来源完整性。
+不做联网查最新版；需要最新版时用 wf-maker 的 `wf.py deps`。
+
+通过：退出码 0；缺依赖或版本不符：1；跑不动：2。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCES = ROOT / "sources.json"
+STATE_DIR = Path.home() / ".config" / "wf-maker" / "state"
+ROOTS = {
+    "shared": Path.home() / ".agents" / "skills",
+    "codex": Path.home() / ".codex" / "skills",
+    "claude": Path.home() / ".claude" / "skills",
+    "library": Path.home() / ".config" / "magpie" / "library" / "skills",
+}
+KNOWN = {
+    "7z", "bash", "cargo", "choco", "cmd", "curl", "dsh", "dotnet", "git",
+    "get-command", "go", "hana", "magpie", "node", "npm", "npx", "pip", "pipx",
+    "powershell", "pwsh", "py", "python", "python3", "scoop", "sh", "tar",
+    "test-path", "unzip", "uv",
+    "where", "where.exe", "winget",
+}
+VERSION = re.compile(
+    r"(?:^|[^0-9A-Za-z])(?:v)?(\\d+(?:\\.\\d+){1,3}(?:[-+][0-9A-Za-z.-]+)?)",
+    re.IGNORECASE,
+)
+
+
+def load():
+    path = SOURCES
+    if not path.is_file():
+        raise SystemExit(f"找不到 {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def manifest_digest(data):
+    sources = []
+    for entry in data.get("sources", []) or []:
+        if not isinstance(entry, dict):
+            continue
+        source = entry.get("source", {}) or {}
+        sources.append({
+            "name": entry.get("name", ""),
+            "mode": entry.get("mode", ""),
+            "repo": source.get("repo", ""),
+            "subpath": source.get("subpath", ""),
+            "url": source.get("url", ""),
+            "install": source.get("install", ""),
+            "version": source.get("version", ""),
+            "private": bool(source.get("private")),
+            "root": source.get("root", ""),
+            "rel": source.get("rel", ""),
+        })
+    system = []
+    for item in data.get("system", []) or []:
+        if not isinstance(item, dict):
+            continue
+        system.append({
+            key: item.get(key, "")
+            for key in ("name", "version", "url", "install", "check", "latest")
+        })
+    payload = json.dumps({"sources": sources, "system": system}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def state_path():
+    key = hashlib.sha256(str(ROOT.resolve()).encode("utf-8")).hexdigest()[:12]
+    return STATE_DIR / f"{ROOT.name}-{key}.json"
+
+
+def read_state():
+    path = state_path()
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def write_state(data, current, blocking):
+    payload = {
+        "workflow": data.get("workflow") or ROOT.name,
+        "manifest_digest": manifest_digest(data),
+        "checked_at": datetime.now().isoformat(timespec="seconds"),
+        "status": "ready" if not blocking else "incomplete",
+        "missing": [row["name"] for row in current if row["status"] == "missing"],
+    }
+    try:
+        path = state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    except OSError:
+        pass
+    return payload
+
+
+def skill_version(path):
+    doc = path / "SKILL.md"
+    if not doc.is_file():
+        return ""
+    text = doc.read_text(encoding="utf-8", errors="replace")[:8000]
+    match = re.search(r"(?m)^\\s+version:\\s*[\\"']?([^\\"'\\n]+)", text)
+    return match.group(1).strip() if match else ""
+
+
+def resolve(entry):
+    source = entry.get("source", {}) or {}
+    if entry.get("mode") == "inline" and not entry.get("vendor"):
+        return None
+    if entry.get("mode") == "bundle":
+        rel = str((entry.get("bundle") or {}).get("dir") or "")
+        return ROOT / rel if rel else None
+    if entry.get("vendor"):
+        rel = str((entry.get("vendor") or {}).get("dir") or "")
+        return ROOT / rel if rel else None
+    root = ROOTS.get(str(source.get("root") or ""))
+    rel = str(source.get("rel") or entry.get("name") or "")
+    return root / rel if root and rel else None
+
+
+def install_command(entry):
+    source = entry.get("source", {}) or {}
+    if source.get("install"):
+        return str(source["install"])
+    if source.get("kind") == "github" and source.get("repo"):
+        if source.get("subpath"):
+            return f"npx --yes skills add {source['repo']} --skill {entry.get('name', '')}"
+        return f"npx --yes skills add {source['repo']}"
+    if source.get("url"):
+        return f"打开 {source['url']} 按说明安装"
+    if source.get("kind") == "plugin":
+        return f"安装插件 {source.get('provider', '')}"
+    if source.get("private"):
+        return "私有依赖，不随工作流分发"
+    return "⚠ 未登记来源，其他人无法安装"
+
+
+def source_gap(entry):
+    if entry.get("mode") == "bundle" or entry.get("vendor"):
+        return ""
+    source = entry.get("source", {}) or {}
+    if source.get("private"):
+        return ""
+    if source.get("repo") or source.get("url") or source.get("install"):
+        return ""
+    if source.get("kind") == "plugin":
+        return ""
+    return f"{entry.get('name', '')} 只登记了本机路径，没有仓库、网址或安装命令。"
+
+
+def looks_like_command(text):
+    text = str(text or "").strip()
+    if not text or text.startswith(("确认", "检查", "确保", "看 ", "打开", "人工", "手动", "需要")):
+        return False
+    first = text.split()[0].strip("\\"'")
+    if first.startswith("&"):
+        first = first[1:].strip("\\"'")
+    if first.lower() in KNOWN:
+        return True
+    if shutil.which(first):
+        return True
+    return Path(first).is_file()
+
+
+def run_command(command, timeout=15):
+    if not looks_like_command(command):
+        return None, ""
+    lowered = command.lower()
+    try:
+        if "test-path" in lowered or "$env:" in lowered or lowered.endswith(".ps1"):
+            shell = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
+            proc = subprocess.run(
+                [shell, "-NoProfile", "-Command", command],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=timeout,
+            )
+        else:
+            proc = subprocess.run(
+                command, shell=True, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=timeout,
+            )
+        return proc.returncode, (proc.stdout + proc.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, str(exc)
+
+
+def version_of(text):
+    match = VERSION.search(str(text or ""))
+    return match.group(1) if match else ""
+
+
+def rows(data, no_run=False):
+    result = []
+    for entry in data.get("sources", []):
+        if not isinstance(entry, dict):
+            continue
+        path = resolve(entry)
+        installed = bool(path and path.exists())
+        gap = source_gap(entry)
+        status = "ok"
+        if entry.get("mode") == "inline" and not entry.get("vendor"):
+            status = "source-missing" if gap else "manual"
+        elif entry.get("mode") == "inline" and (entry.get("source") or {}).get("kind") == "plugin":
+            status = "manual"
+        elif not installed:
+            status = "missing"
+        elif gap:
+            status = "source-missing"
+        result.append({
+            "kind": "skill",
+            "name": entry.get("name", ""),
+            "status": status,
+            "installed": installed,
+            "version": skill_version(path) if installed and path.is_dir() else "",
+            "source": source_label(entry),
+            "install": install_command(entry),
+            "auto": looks_like_command(install_command(entry)),
+        })
+    for item in data.get("system") or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        check = str(item.get("check") or "")
+        code, output = (None, "") if no_run else run_command(check)
+        present = None if code is None else code == 0
+        status = "missing" if present is False else ("manual" if present is None else "ok")
+        if not item.get("install") and not item.get("url") and not item.get("repo"):
+            if status == "ok":
+                status = "source-missing"
+        result.append({
+            "kind": "system",
+            "name": item.get("name", ""),
+            "status": status,
+            "installed": present,
+            "version": version_of(output) or str(item.get("version") or ""),
+            "source": str(item.get("url") or item.get("repo") or ""),
+            "install": str(item.get("install") or "⚠ 未登记安装方式"),
+            "auto": looks_like_command(str(item.get("install") or "")),
+        })
+    return result
+
+
+def ask(command):
+    if not sys.stdin.isatty():
+        print(f"跳过（非交互，加 --yes 才会执行）：{command}")
+        return False
+    try:
+        answer = input(f"执行？{command} [y/N] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in {"y", "yes"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="工作流依赖自检")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--fix", action="store_true")
+    parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--bootstrap", action="store_true", help="首次使用：全量探测并记下状态")
+    parser.add_argument("--force", action="store_true", help="忽略已初始化状态，强制全量检查")
+    parser.add_argument("--need", action="append", metavar="NAME", help="按需检查/补装，可重复")
+    parser.add_argument("--portable", action="store_true", help="来源缺失也算失败")
+    parser.add_argument("--no-run", action="store_true", help="只查路径，不执行 check 命令")
+    parser.add_argument("--verbose", action="store_true", help="齐全时也展开明细")
+    parser.add_argument("--quiet", action="store_true", help="齐全时不输出")
+    args = parser.parse_args()
+    try:
+        data = load()
+        smart = not args.need and not args.force and not args.portable and not args.verbose
+        if smart:
+            saved = read_state()
+            if (
+                saved
+                and saved.get("manifest_digest") == manifest_digest(data)
+                and saved.get("status") == "ready"
+            ):
+                if args.json:
+                    print(json.dumps({
+                        "workflow": data.get("workflow"),
+                        "bootstrap": "skipped",
+                        "state": saved,
+                    }, ensure_ascii=False, indent=2))
+                elif args.verbose and not args.quiet:
+                    print(f"环境已就绪（{saved.get('checked_at', '上次')} 检查过）；这次不重复全量扫描。")
+                return 0
+        current = rows(data, no_run=args.no_run)
+        if args.need:
+            wanted = {name.lower() for name in args.need}
+            selected = [row for row in current if row["name"].lower() in wanted]
+            found = {row["name"].lower() for row in selected}
+            if len(found) != len(wanted):
+                missing = sorted(wanted - found)
+                print(f"没有找到依赖：{', '.join(missing)}", file=sys.stderr)
+                print("可用依赖：" + "、".join(row["name"] for row in current), file=sys.stderr)
+                return 2
+            for row in selected:
+                if row["status"] in {"missing", "version-mismatch"} and row["auto"]:
+                    if args.yes or ask(row["install"]):
+                        print(f"安装 {row['name']}：{row['install']}")
+                        run_command(row["install"], timeout=300)
+            current = rows(data, no_run=args.no_run)
+            selected = [row for row in current if row["name"].lower() in wanted]
+            problems = [row for row in selected if row["status"] in {"missing", "version-mismatch"}]
+            if not problems:
+                full = rows(data, no_run=args.no_run)
+                full_counts = {}
+                for row in full:
+                    full_counts[row["status"]] = full_counts.get(row["status"], 0) + 1
+                operational = full_counts.get("missing", 0) + full_counts.get("version-mismatch", 0)
+                write_state(data, full, operational)
+            if args.json:
+                print(json.dumps({
+                    "workflow": data.get("workflow"),
+                    "need": args.need,
+                    "dependencies": selected,
+                }, ensure_ascii=False, indent=2))
+                return 1 if problems else 0
+            for row in selected:
+                state = {
+                    "ok": "正常", "missing": "缺失", "manual": "人工确认",
+                    "source-missing": "来源缺失", "version-mismatch": "版本不符",
+                }.get(row["status"], row["status"])
+                print(f"{row['name']}：{state}；安装方式：{row['install']}")
+            return 1 if problems else 0
+        if args.bootstrap and not args.fix:
+            args.fix = True
+        if not args.fix and not args.json and not args.portable and sys.stdin.isatty():
+            missing = [row for row in current if row["status"] == "missing" and row["auto"]]
+            if missing:
+                print(f"发现 {len(missing)} 个缺失依赖：")
+                for row in missing:
+                    print(f"  - {row['name']}：{row['install']}")
+                try:
+                    answer = input("现在安装？[y/N] ").strip().lower()
+                except EOFError:
+                    answer = ""
+                if answer in {"y", "yes"}:
+                    args.fix = True
+        if args.fix:
+            for row in current:
+                if row["status"] != "missing" or not row["auto"]:
+                    continue
+                if not args.yes and not ask(row["install"]):
+                    continue
+                print(f"安装 {row['name']}：{row['install']}")
+                run_command(row["install"], timeout=300)
+            current = rows(data, no_run=args.no_run)
+        counts = {}
+        for row in current:
+            counts[row["status"]] = counts.get(row["status"], 0) + 1
+        operational = counts.get("missing", 0) + counts.get("version-mismatch", 0)
+        blocking = operational
+        if args.portable:
+            blocking += counts.get("source-missing", 0)
+        if not args.portable:
+            write_state(data, current, operational)
+        if args.json:
+            print(json.dumps({"dependencies": current, "counts": counts, "blocking": blocking}, ensure_ascii=False, indent=2))
+            return 1 if blocking else 0
+        show_sources = args.portable or args.verbose
+        if not args.verbose and not blocking:
+            if not args.quiet:
+                print(f"依赖齐全（{len(current)} 项）。")
+            return 0
+        for row in current:
+            state = {
+                "ok": "正常", "missing": "缺失", "manual": "人工确认",
+                "source-missing": "来源缺失", "version-mismatch": "版本不符",
+            }.get(row["status"], row["status"])
+            print(f"- {row['name']}: {state} | 来源 {row['source'] or '—'} | 安装 {row['install']}")
+        if counts.get("missing"):
+            print(f"下一步：先补装再开工，运行 `py -3 {Path(__file__).name} --fix`；默认逐项确认。")
+        if counts.get("source-missing") and not show_sources:
+            print(f"另有 {counts['source-missing']} 项来源未登记；分享前用 `--portable` 检查。")
+        print(f"结论：{'未通过' if blocking else '通过'}（退出码 {1 if blocking else 0}：共 {len(current)} 项，阻断 {blocking}）")
+        return 1 if blocking else 0
+    except Exception as exc:
+        print(f"结论：跑不动（退出码 2：{exc}）", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+
+
+def emit_portable_checker(wf_dir: Path, data: dict) -> Path:
+    """把独立检查器写进工作流，并登记为 check_deps 脚本。"""
+    target = wf_dir / "scripts" / "check_deps.py"
+    if target.exists():
+        existing = target.read_text(encoding="utf-8", errors="replace")
+        if "由 wf-maker 生成" not in existing:
+            raise SystemExit(
+                f"{target} 已存在且不是 wf-maker 生成；先备份或改名，再跑 --emit。"
+            )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(portable_checker_source(), encoding="utf-8")
+    try:
+        os.chmod(target, 0o755)
+    except OSError:
+        pass
+    payload = {
+        "name": "check_deps",
+        "purpose": "开工前检查技能路径、系统依赖和来源完整性；可随工作流分发",
+        "kind": "detector",
+        "lang": "python",
+        "entry": "scripts/check_deps.py",
+        "test": "",
+        "target": "",
+        "last_verified": today(),
+    }
+    scripts = data.setdefault("scripts", [])
+    existing = next((item for item in scripts if item.get("entry") == payload["entry"]), None)
+    if existing is None:
+        scripts.append(payload)
+    else:
+        existing.update(payload)
+    write_sources(wf_dir, data)
+    return target
+
+
+def confirm_install(command: str, yes: bool) -> bool:
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        print(f"  跳过（非交互，加 --yes 才会执行）：{command}")
+        return False
+    try:
+        answer = input(f"  执行？{command} [y/N] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in {"y", "yes"}
+
+
+def print_dependency_table(rows: list[dict]) -> None:
+    width = max((len(row["name"]) for row in rows), default=8)
+    width = min(max(width, 8), 24)
+    print(f"{'依赖':<{width}}  {'类型':<6} {'状态':<8} {'已装':<12} {'最新':<12} {'来源':<36} 安装")
+    for row in rows:
+        installed = row.get("installed_version") or ("已装" if row.get("installed") else "—")
+        latest = row.get("latest") or ("未锁定" if row.get("latest_state") == "unpinned" else "—")
+        source = str(row.get("source_label") or "—")
+        install = str(row.get("install") or "—")
+        kind = "技能" if row.get("kind") == "skill" else "系统"
+        status = STATUS_LABELS.get(str(row.get("status")), str(row.get("status")))
+        print(
+            f"{row['name']:<{width}}  {kind:<6} {status:<8} "
+            f"{installed[:12]:<12} {latest[:12]:<12} {source[:36]:<36} {install[:60]}"
+        )
+        for note in row.get("notes") or []:
+            print(f"{'':<{width}}  · {note}")
+
+
+def install_missing_dependencies(rows: list[dict], yes: bool, upgrade: bool = False) -> list[str]:
+    fixed: list[str] = []
+    for row in rows:
+        target = row.get("status") == "missing" or (
+            upgrade and row.get("status") in {"outdated", "version-mismatch"}
+        )
+        if not target or not row.get("install_auto"):
+            continue
+        command = str(row.get("install") or "")
+        if not confirm_install(command, yes):
+            continue
+        print(f"安装 {row['name']}：{command}")
+        code, output = run_shell_command(command, timeout=300)
+        print(f"  退出码：{code if code is not None else '未知'}")
+        if output:
+            print("  " + output.replace("\n", "\n  ")[:1200])
+        if code == 0:
+            fixed.append(row["name"])
+    return fixed
+
+
+def cmd_deps(args) -> int:
+    wf_dir = need_wf(args.workflow)
+    data = load_sources(wf_dir)
+    if args.emit:
+        target = emit_portable_checker(wf_dir, data)
+        refresh_env(wf_dir, quiet=True)
+        data = load_sources(wf_dir)
+        if not args.json:
+            print(f"已生成独立检查器：{target}")
+    if args.bootstrap and not args.force:
+        state = read_state(wf_dir)
+        if (
+            state
+            and state.get("manifest_digest") == dependency_digest(data)
+            and state.get("status") == "ready"
+        ):
+            if args.json:
+                print(json.dumps({
+                    "workflow": data.get("workflow"),
+                    "bootstrap": "skipped",
+                    "state": state,
+                }, ensure_ascii=False, indent=2))
+            elif not args.quiet:
+                checked = state.get("checked_at") or "上次"
+                print(f"环境已就绪（{checked} 检查过）；这次不重复全量扫描。")
+            return 0
+    offline = True if args.need else args.offline
+    rows = dependency_rows(
+        wf_dir,
+        data,
+        offline=offline,
+        run_checks=not args.no_run,
+        timeout=args.timeout,
+    )
+    if args.need:
+        wanted = {name.lower() for name in args.need}
+        selected = [row for row in rows if row["name"].lower() in wanted]
+        found = {row["name"].lower() for row in selected}
+        if len(found) != len(wanted):
+            missing = sorted(wanted - found)
+            print(f"没有找到依赖：{', '.join(missing)}", file=sys.stderr)
+            print("可用依赖：" + "、".join(row["name"] for row in rows), file=sys.stderr)
+            return 2
+        fixed = install_missing_dependencies(selected, args.yes, upgrade=True)
+        if fixed:
+            rows = dependency_rows(
+                wf_dir,
+                data,
+                offline=offline,
+                run_checks=not args.no_run,
+                timeout=args.timeout,
+            )
+            selected = [row for row in rows if row["name"].lower() in wanted]
+        problems = [row for row in selected if row["status"] in {"missing", "version-mismatch"}]
+        if not problems:
+            full_rows = dependency_rows(
+                wf_dir,
+                data,
+                offline=True,
+                run_checks=not args.no_run,
+                timeout=args.timeout,
+            )
+            full_counts: dict[str, int] = {}
+            for row in full_rows:
+                full_counts[row["status"]] = full_counts.get(row["status"], 0) + 1
+            operational = full_counts.get("missing", 0) + full_counts.get("version-mismatch", 0)
+            write_state(wf_dir, data, full_rows, operational)
+        if args.json:
+            print(json.dumps({
+                "workflow": data.get("workflow"),
+                "need": args.need,
+                "dependencies": selected,
+                "fixed": fixed,
+            }, ensure_ascii=False, indent=2))
+            return 1 if problems else 0
+        for row in selected:
+            state = STATUS_LABELS.get(row["status"], row["status"])
+            print(f"{row['name']}：{state}；安装方式：{row['install']}")
+        return 1 if problems else 0
+    if args.bootstrap and not args.fix:
+        args.fix = True
+    if not args.fix and not args.json and not args.portable and sys.stdin.isatty():
+        missing = [row for row in rows if row["status"] == "missing" and row.get("install_auto")]
+        if missing:
+            print(f"发现 {len(missing)} 个缺失依赖：")
+            for row in missing:
+                print(f"  - {row['name']}：{row['install']}")
+            try:
+                answer = input("现在安装？[y/N] ").strip().lower()
+            except EOFError:
+                answer = ""
+            if answer in {"y", "yes"}:
+                args.fix = True
+    fixed: list[str] = []
+    if args.fix:
+        fixed = install_missing_dependencies(rows, args.yes, args.upgrade)
+        if fixed:
+            rows = dependency_rows(
+                wf_dir,
+                data,
+                offline=args.offline,
+                run_checks=not args.no_run,
+                timeout=args.timeout,
+            )
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    operational = counts.get("missing", 0) + counts.get("version-mismatch", 0)
+    blocking = operational
+    if args.portable:
+        blocking += counts.get("source-missing", 0)
+    if args.bootstrap:
+        write_state(wf_dir, data, rows, operational)
+    if args.json:
+        print(json.dumps({
+            "workflow": data.get("workflow"),
+            "dependencies": rows,
+            "counts": counts,
+            "blocking": blocking,
+            "fixed": fixed,
+        }, ensure_ascii=False, indent=2))
+        return 1 if blocking else 0
+    show_sources = bool(args.verbose or args.portable)
+    needs_table = bool(args.verbose or blocking or counts.get("outdated") or counts.get("version-mismatch"))
+    if not needs_table:
+        if not args.quiet:
+            manual = counts.get("manual", 0)
+            suffix = f"，人工确认 {manual}" if manual else ""
+            print(f"依赖齐全（{len(rows)} 项{suffix}）。")
+        return 0
+    print(f"{data.get('workflow', wf_dir.name)} 依赖体检")
+    print_dependency_table(rows)
+    gaps = [row for row in rows if not row.get("source_complete")]
+    if gaps and show_sources:
+        print("")
+        print("来源缺失：下面这些依赖没有仓库、网址或安装命令，其他人拿到无法复现。")
+        for row in gaps:
+            print(f"  - {row['name']}：用 `wf.py source <工作流> {row['name']} --repo owner/repo` 补来源，或标 `--private`。")
+    if not args.offline:
+        print("")
+        print("提示：GitHub 最新提交/版本通过公开 API 查询；限流或断网时显示为「—」。加 `--offline` 可跳过联网。")
+    summary = "，".join(
+        f"{STATUS_LABELS.get(status, status)} {count}"
+        for status, count in sorted(counts.items())
+        if show_sources or status != "source-missing"
+    )
+    print(f"结论：{'未通过' if blocking else '通过'}（退出码 {1 if blocking else 0}：{summary or '无依赖'}）")
+    if counts.get("missing") or counts.get("version-mismatch"):
+        print(f"下一步：先补装再开工，运行 `wf.py deps {data.get('workflow', wf_dir.name)} --fix`。")
+        print("  默认逐项确认；确认无误要批量执行时再加 `--yes`。")
+    if counts.get("source-missing") and not show_sources:
+        print(f"另有 {counts['source-missing']} 项来源未登记；分享前用 `--portable` 检查。")
+    elif counts.get("source-missing") and not args.portable:
+        print("分享前请加 `--portable` 再查一次；来源缺失在默认模式下只提示，不算阻断。")
+    return 1 if blocking else 0
 
 
 def bundle_guard_error(record: dict, snapshot: bool) -> str:
@@ -522,38 +1695,36 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
         "",
         f"更新时间：{data.get('updated', today())}",
         "",
+        "## 开工前自检",
+        "",
+        "第一次用，先跑一次全量探测；以后不用每次扫，真正用到时再按需补：",
+        "",
+        "- 首次使用：`py -3 scripts/check_deps.py --bootstrap`；缺的会提醒，确认后安装（要直接自动装加 `--yes`）。",
+        "- 后续使用：不主动全量检查；某个步骤真正用到某依赖却发现没有时，跑 `py -3 scripts/check_deps.py --need 依赖名`。",
+        "- 只有 wf-maker 时，把上面的 `check_deps.py` 换成 `wf.py deps <工作流>`。",
+        "- 分享给其他人前跑一次 `deps --portable`，确保没有「来源缺失」。",
+        "",
         "## 技能依赖",
         "",
-        "| 技能 | 版本 | 关系 | 来源 | 安装方式 |",
-        "| --- | --- | --- | --- | --- |",
+        "| 技能 | 版本 | 关系 | 来源 | 安装方式 | 用途 |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     if not data["sources"]:
-        lines.append("| （尚未登记） | | | |")
+        lines.append("| （尚未登记） | | | | | |")
     for entry in data["sources"]:
         source = entry.get("source", {})
         root = roots.get(source.get("root") or "")
         version = skill_version(root / source["rel"]) if root and source.get("rel") else ""
-        label = source.get("kind", "")
-        if source.get("kind") == "github":
-            if source.get("repo"):
-                label = f"GitHub {source['repo']}"
-                if source.get("subpath"):
-                    label += f" › {source['subpath']}"
-            else:
-                label = "magpie 库（未记录上游仓库）"
-        elif source.get("kind") == "folder":
-            label = f"本机目录 {source.get('dir', '')}"
-        elif source.get("kind") == "plugin":
-            label = f"插件 {source.get('provider', '')}"
-        else:
-            label = "本机目录"
+        version = version or str(source.get("version") or "")
+        label = source_label(entry)
         lines.append(
-            "| {name} | {version} | {relation} | {source} | {install} |".format(
+            "| {name} | {version} | {relation} | {source} | {install} | {uses} |".format(
                 name=entry.get("name", ""),
                 version=version or "—",
                 relation=RELATION_LABELS.get(entry.get("mode", ""), entry.get("mode", "")),
                 source=label,
                 install=install_command(entry),
+                uses=str(entry.get("uses", "") or "—").replace("|", "/"),
             )
         )
         plan.append(f"{entry.get('name', '')}: {install_command(entry)}")
@@ -570,8 +1741,8 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
             "",
             "## 系统依赖",
             "",
-            "| 依赖 | 用途 | 安装 / 检查 |",
-            "| --- | --- | --- |",
+            "| 依赖 | 版本 | 用途 | 来源 | 安装 / 检查 |",
+            "| --- | --- | --- | --- | --- |",
         ]
         for item in system:
             if not isinstance(item, dict):
@@ -582,6 +1753,8 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
             purpose = str(item.get("purpose", "")).strip()
             install = str(item.get("install", "")).strip()
             check = str(item.get("check", "")).strip()
+            version = str(item.get("version", "")).strip() or "—"
+            source = str(item.get("url") or item.get("repo") or "").strip() or "⚠ 未登记来源"
             detail = "；".join(
                 part
                 for part in (
@@ -590,8 +1763,37 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
                 )
                 if part
             )
-            lines.append(f"| {name} | {purpose} | {detail} |")
+            lines.append(f"| {name} | {version} | {purpose} | {source} | {detail} |")
             plan.append(f"{name}: {install or check}")
+    gaps = [entry for entry in data["sources"] if source_gap(entry)]
+    system_gaps = [
+        item
+        for item in system
+        if isinstance(item, dict)
+        and item.get("name")
+        and not item.get("install")
+        and not item.get("url")
+        and not item.get("repo")
+    ]
+    if gaps or system_gaps:
+        lines += [
+            "",
+            "## 来源缺失",
+            "",
+            "下面这些依赖只登记了「我这里有」，没有写「从哪来」。其他人拿到工作流会装不上：",
+            "",
+        ]
+        for entry in gaps:
+            name = entry.get("name", "")
+            lines.append(
+                f"- `{name}`：补 `wf.py source <工作流> {name} --repo owner/repo --subpath 路径`，"
+                "或 `--url` / `--install`；确实不对外分发就标 `--private`。"
+            )
+        for item in system_gaps:
+            lines.append(
+                f"- `{item.get('name')}`：补 `version`、`check`、`install` 或 `url`，"
+                "让接收者知道装什么、怎么验。"
+            )
     configured = []
     if data.get("config"):
         configured.append(
@@ -646,10 +1848,11 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
         "",
         "## 恢复步骤",
         "",
-        "1. 按上表逐项安装或确认技能已就位。",
-        "2. 用 `wf.py check <工作流>` 核对每个技能的版本是否和登记时一致。",
-        "3. 按「自定义配置」逐项确认；待配置的先问用户，不要替用户选。",
-        "4. 凭据按「凭据与配置」一节自行准备，不要写进本目录。",
+        "1. 先跑自检：`py -3 scripts/check_deps.py`（若存在）或 `wf.py deps <工作流>`。",
+        "2. 缺的按上表安装；可自动补装的用 `wf.py deps <工作流> --fix`，逐项确认后执行。",
+        "3. 用 `wf.py check <工作流>` 核对每个技能的版本是否和登记时一致。",
+        "4. 按「自定义配置」逐项确认；待配置的先问用户，不要替用户选。",
+        "5. 凭据按「凭据与配置」一节自行准备，不要写进本目录。",
         "",
     ]
     return "\n".join(lines), plan
@@ -791,6 +1994,7 @@ def cmd_new(args) -> int:
         "sources": [],
     }
     write_sources(target, data)
+    emit_portable_checker(target, data)
     refresh_env(target, quiet=True)
     if args.json:
         print(
@@ -835,6 +2039,10 @@ metadata:
 
 TODO：写清哪些场景整段按这里走，以及单个细分任务直接找对应技能、不必走这里的边界。
 
+## 开工
+
+第一次用先做一次依赖自检（有 `scripts/check_deps.py` 就跑 `--bootstrap`）；以后按需，用到发现缺失再 `--need 依赖名`。
+
 ## 阶段
 
 | 阶段 | 做什么 | 用哪个技能 | 产出 |
@@ -854,6 +2062,8 @@ TODO：写清哪些场景整段按这里走，以及单个细分任务直接找�
 - C1 停点不可跳过：用户没确认前不写入、不发布、不覆盖。
 - C2 事实与证据：没跑过、没看过的写「未验证」，不把计划当结果。
 - C3 密钥值不进工作流、清单、对话或日志。
+- C4 依赖必须可复现：写清来源、版本、安装和检查；只写本机路径不算。
+- C5 缺依赖先装再开工：首次 `--bootstrap` 全量探测；之后用到发现缺失再 `--need`。
 
 完整字段与执行证据见 [constraints.md](references/constraints.md)。
 
@@ -865,7 +2075,8 @@ TODO：写清哪些场景整段按这里走，以及单个细分任务直接找�
 
 ## 依赖与环境
 
-见 [environment.md](references/environment.md)，由 wf-maker 生成。
+见 [environment.md](references/environment.md)，由 wf-maker 生成。第一次用先跑
+`py -3 scripts/check_deps.py --bootstrap`；以后按需，用到发现缺失再 `--need 依赖名`。
 {sops}
 ## 详细步骤
 
@@ -898,7 +2109,7 @@ def new_constraints(title: str) -> str:
     return f"""# {title} · 重点强调与约束
 
 只放必须执行、能验证的规则；偏好放 habits，安全底线放红线。
-先保留下面三条通用约束，再补本工作流自己的约束；同一要求被强调两次就新增一条。
+先保留下面五条通用约束，再补本工作流自己的约束；同一要求被强调两次就新增一条。
 
 ## C1 停点不可跳过
 - 来源：安全底线
@@ -923,6 +2134,22 @@ def new_constraints(title: str) -> str:
 - 违反：立即停止，删除已写内容并说明
 - 执行：明文密钥扫描 + 人工复核
 - 证据：扫描结论行
+
+## C4 依赖必须可复现
+- 来源：用户强调
+- 触发：登记或更新依赖时
+- 必须：写清是什么、从哪来、什么版本、怎么装、怎么验
+- 违反：不分享工作流，先补来源
+- 执行：`wf.py deps --portable`
+- 证据：`sources.json` 的 source 字段 + deps 结论
+
+## C5 缺依赖先装再开工
+- 来源：用户强调
+- 触发：开工前、换机器后、依赖更新后
+- 必须：首次用 `--bootstrap` 全量探测；之后只在真正用到依赖却发现没有时用 `--need`；缺的装好并复查通过再继续
+- 违反：不带缺失往下跑
+- 执行：`check_deps.py --bootstrap` / `--need`；`wf.py deps --fix` 逐项确认，确认无误批量执行才加 `--yes`
+- 证据：deps 结论行与安装退出码
 """
 
 
@@ -1027,6 +2254,8 @@ def cmd_link(args) -> int:
     wf_dir = need_wf(args.workflow)
     data = load_sources(wf_dir)
     entry = source_by_name(data, args.skill)
+    repo = str(getattr(args, "repo", "") or "").strip()
+    url = str(getattr(args, "url", "") or "").strip()
     if args.provider:
         # 由插件提供、不在本机技能目录里的技能：只登记来源与用途，没有本地路径可对哈希。
         mode = "inline"
@@ -1036,10 +2265,33 @@ def cmd_link(args) -> int:
             "label": f"插件 {args.provider}",
         }
         record = None
+    elif repo:
+        # 本机没装也能先登记来源；接收者可用 deps --fix 安装。
+        mode = args.mode
+        source = {
+            "kind": "github",
+            "repo": repo,
+            "subpath": str(getattr(args, "subpath", "") or ""),
+            "url": url or f"https://github.com/{repo}",
+            "root": "shared",
+            "rel": args.skill,
+            "label": "GitHub",
+        }
+        record = None
     else:
         record = need_skill(args.skill)
         mode = args.mode
         source = record_of(record)
+    if url:
+        source["url"] = url
+        if not repo and source.get("kind") in {"", "local", "folder", "library"}:
+            source["kind"] = "url"
+    if getattr(args, "install", None):
+        source["install"] = args.install
+    if getattr(args, "source_version", None):
+        source["version"] = args.source_version
+    if getattr(args, "private", False):
+        source["private"] = True
     payload = {
         "name": args.skill,
         "mode": mode,
@@ -1090,6 +2342,9 @@ def cmd_link(args) -> int:
         print(f"当时哈希：{digest}")
     if args.provider:
         print(f"来源记为插件 {args.provider}：只登记来源与用途，不比对哈希。")
+    if record is not None and source_gap(payload):
+        print(f"[来源] {source_gap(payload)}")
+        print("  其他人拿到工作流会装不上；补 `--repo owner/repo`、`--url` 或 `--install`，私有依赖加 `--private`。")
     return 0
 
 
@@ -1114,6 +2369,58 @@ def cmd_config(args) -> int:
     print(f"已登记 {data['workflow']} 的自定义配置。")
     print(f"需要定:{data.get('config', '')}")
     print(f"记在:{data.get('config_where', '')}({data.get('config_status', 'needs-setup')})")
+    return 0
+
+
+def cmd_source(args) -> int:
+    wf_dir = need_wf(args.workflow)
+    data = load_sources(wf_dir)
+    entry = source_by_name(data, args.skill)
+    if entry is None:
+        raise SystemExit(f"{args.skill} 没有登记在 {data['workflow']} 里。")
+    source = entry.setdefault("source", {})
+    changed = False
+    if args.repo:
+        source["kind"] = "github"
+        source["repo"] = args.repo
+        if args.subpath is not None:
+            source["subpath"] = args.subpath
+        if args.url:
+            source["url"] = args.url
+        else:
+            source.setdefault("url", f"https://github.com/{args.repo}")
+        changed = True
+    elif args.url:
+        source["url"] = args.url
+        if source.get("kind") in {"", "local", "folder", "library"}:
+            source["kind"] = "url"
+        changed = True
+    if args.install:
+        source["install"] = args.install
+        changed = True
+    if args.version:
+        source["version"] = args.version
+        changed = True
+    if args.private:
+        source["private"] = True
+        changed = True
+    if args.public:
+        source.pop("private", None)
+        changed = True
+    if not changed:
+        raise SystemExit(
+            "没有要改的字段。至少给一个：--repo / --url / --install / --version / --private / --public。"
+        )
+    write_sources(wf_dir, data)
+    refresh_env(wf_dir, quiet=True)
+    if args.json:
+        print(json.dumps({"workflow": data["workflow"], "skill": args.skill, "source": source}, ensure_ascii=False, indent=2))
+        return 0
+    print(f"已更新 {args.skill} 的来源。")
+    if source_gap(entry):
+        print(f"[来源] {source_gap(entry)}")
+    else:
+        print(f"来源：{source_label(entry)}")
     return 0
 
 
@@ -1232,6 +2539,7 @@ def cmd_bundle(args) -> int:
     if bundle["excluded"]:
         print(f"排除的凭据文件：{', '.join(bundle['excluded'])}")
     print(f"改写本机绝对路径 {bundle['rewrites']} 处；源哈希 {source_digest}")
+    print("请再检查真实 IP、主机名、账号和邮箱；示例文件改占位符，真实 .env 只留本机。")
     return 0
 
 
@@ -1284,9 +2592,6 @@ def review_age_days(value: str) -> int | None:
         return (date.today() - date.fromisoformat(value)).days
     except (TypeError, ValueError):
         return None
-MAKER_ROOT = Path(__file__).resolve().parent.parent
-
-
 def route_summary(wf_dir: Path) -> str:
     data = load_sources(wf_dir)
     skill_text = read_text(wf_dir / "SKILL.md") or ""
@@ -1473,6 +2778,37 @@ def check_constraints(wf_dir: Path) -> tuple[list[str], int]:
     return notes, blocking
 
 
+def check_sources(data: dict) -> tuple[list[str], int]:
+    """检查依赖是否写清「是什么、从哪来、什么版本、怎么装、怎么验」。"""
+    notes: list[str] = []
+    blocking = 0
+    for entry in data.get("sources", []) or []:
+        if not isinstance(entry, dict):
+            continue
+        gap = source_gap(entry)
+        if gap:
+            notes.append(f"[来源] {gap}")
+            blocking += 1
+        source = entry.get("source", {}) or {}
+        if source.get("repo") and not source.get("commit") and not source.get("version"):
+            notes.append(
+                f"[来源] {entry.get('name', '')}：有仓库但没记提交或版本，"
+                "deps 无法判断是否最新。"
+            )
+    for item in data.get("system") or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        name = str(item.get("name"))
+        if not item.get("install") and not item.get("url") and not item.get("repo"):
+            notes.append(f"[来源] 系统依赖 {name}：缺安装方式或来源网址，其他人无法复现。")
+            blocking += 1
+        if not item.get("check"):
+            notes.append(f"[来源] 系统依赖 {name}：缺检查命令，deps 只能人工确认。")
+        if not item.get("version"):
+            notes.append(f"[来源] 系统依赖 {name}：缺版本（version），无法判断是否过旧。")
+    return notes, blocking
+
+
 def check_growth(wf_dir: Path) -> list[str]:
     """按体量预算报出膨胀点，只提示，不阻断。"""
     notes: list[str] = []
@@ -1549,8 +2885,11 @@ def cmd_check(args) -> int:
                 continue
             resolved = resolve_entry(entry)
             if resolved is None or not resolved.exists():
-                notes.append(f"[问题] {name}：登记的位置找不到了，引用失效。")
-                blocking += 1
+                if source_gap(entry):
+                    notes.append(f"[问题] {name}：登记的位置找不到了，也没有可复现的来源。")
+                    blocking += 1
+                else:
+                    notes.append(f"[提示] {name}：本机未安装，但已登记来源；用 `deps --fix` 安装。")
                 continue
             current, files = skill_digest(resolved)
             if current != entry.get("digest"):
@@ -1589,6 +2928,11 @@ def cmd_check(args) -> int:
         constraint_notes, constraint_blocking = check_constraints(wf_dir)
         notes.extend(constraint_notes)
         blocking += constraint_blocking
+        if args.portable or args.sources:
+            source_notes, source_gaps = check_sources(data)
+            notes.extend(source_notes)
+            if args.portable:
+                blocking += source_gaps
         notes.extend(check_sops(wf_dir))
         notes.extend(check_growth(wf_dir))
         reports.append((data["workflow"], notes))
@@ -1609,7 +2953,12 @@ def maker_version() -> str:
     return skill_version(MAKER_ROOT)
 
 
-def check_payload(wf_dir: Path, strict: bool = False, agent: str = "codex") -> dict:
+def check_payload(
+    wf_dir: Path,
+    strict: bool = False,
+    agent: str = "codex",
+    sources: bool = False,
+) -> dict:
     command = [
         sys.executable,
         str(Path(__file__).resolve()),
@@ -1621,6 +2970,8 @@ def check_payload(wf_dir: Path, strict: bool = False, agent: str = "codex") -> d
     ]
     if strict:
         command.append("--strict")
+    if sources:
+        command.append("--sources")
     proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     try:
         return json.loads(proc.stdout)
@@ -1635,7 +2986,7 @@ def check_payload(wf_dir: Path, strict: bool = False, agent: str = "codex") -> d
 
 def audit_workflow(wf_dir: Path, strict: bool = False, agent: str = "codex") -> dict:
     data = load_sources(wf_dir)
-    payload = check_payload(wf_dir, strict, agent)
+    payload = check_payload(wf_dir, strict, agent, sources=True)
     report = (payload.get("reports") or [{}])[0]
     notes = list(report.get("notes") or [])
     blocking = int(payload.get("blocking") or 0)
@@ -1655,6 +3006,7 @@ def audit_workflow(wf_dir: Path, strict: bool = False, agent: str = "codex") -> 
         "更新": sum(1 for note in notes if note.startswith("[更新]")),
         "体量": sum(1 for note in notes if note.startswith("[体量]")),
         "约束": sum(1 for note in notes if note.startswith("[约束]")),
+        "来源": sum(1 for note in notes if note.startswith("[来源]")),
         "脚本": sum(1 for note in notes if note.startswith("[脚本")),
         "大纲": sum(1 for note in notes if note.startswith("[大纲]")),
         "审阅": sum(1 for note in notes if note.startswith("[审阅]")),
@@ -2374,6 +3726,12 @@ def build_parser() -> argparse.ArgumentParser:
     link.add_argument("--config", help="需要用户本人定什么(只写事项,不写值)")
     link.add_argument("--config-where", help="配置结果记在哪,例如 ~/.oil-dev/preferences.md 或项目 AGENTS.md")
     link.add_argument("--config-status", choices=["needs-setup", "done"], help="这项自定义配置的状态")
+    link.add_argument("--repo", help="GitHub 仓库 owner/repo；本机没装也能先登记来源")
+    link.add_argument("--subpath", help="技能在仓库里的子路径，例如 skills/oil-plan")
+    link.add_argument("--url", help="来源网址（技能页、发布页或文档页）")
+    link.add_argument("--install", help="自定义安装命令；deps --fix 会用")
+    link.add_argument("--version", "--source-version", dest="source_version", help="上游版本、tag 或提交")
+    link.add_argument("--private", action="store_true", help="私有依赖，不随工作流分发")
     link.set_defaults(func=cmd_link)
 
     config = sub.add_parser("config", help="登记工作流级自定义配置")
@@ -2383,6 +3741,18 @@ def build_parser() -> argparse.ArgumentParser:
     config.add_argument("--status", choices=["needs-setup", "done"])
     config.add_argument("--clear", action="store_true", help="清除工作流级自定义配置")
     config.set_defaults(func=cmd_config)
+
+    source = sub.add_parser("source", help="补或改依赖的来源、版本与安装命令")
+    source.add_argument("workflow")
+    source.add_argument("skill")
+    source.add_argument("--repo", help="GitHub 仓库 owner/repo")
+    source.add_argument("--subpath", help="技能在仓库里的子路径")
+    source.add_argument("--url", help="来源网址")
+    source.add_argument("--install", help="自定义安装命令")
+    source.add_argument("--version", help="上游版本、tag 或提交")
+    source.add_argument("--private", action="store_true", help="标为私有依赖，不随工作流分发")
+    source.add_argument("--public", action="store_true", help="取消私有标记")
+    source.set_defaults(func=cmd_source)
 
     unlink = sub.add_parser("unlink", help="移除一个引用")
     unlink.add_argument("workflow")
@@ -2412,6 +3782,29 @@ def build_parser() -> argparse.ArgumentParser:
     env.add_argument("--install-plan", action="store_true", help="附带恢复命令")
     env.set_defaults(func=cmd_env)
 
+    deps = sub.add_parser("deps", help="依赖体检：缺失、版本、来源与最新版")
+    deps.add_argument("workflow")
+    deps.add_argument("--offline", action="store_true", help="不联网查 GitHub 最新版")
+    deps.add_argument("--fix", action="store_true", help="逐项确认后安装缺失依赖")
+    deps.add_argument("--upgrade", action="store_true", help="配合 --fix，把可更新项也升级")
+    deps.add_argument("--yes", action="store_true", help="不再逐项确认，直接执行安装命令")
+    deps.add_argument("--bootstrap", action="store_true", help="首次使用：全量探测并记下已初始化状态")
+    deps.add_argument("--force", action="store_true", help="配合 --bootstrap，忽略已初始化状态")
+    deps.add_argument(
+        "--need",
+        action="append",
+        metavar="NAME",
+        help="按需检查/补装某个依赖，可重复；实际用到时再触发",
+    )
+    deps.add_argument("--portable", action="store_true", help="来源缺失也算失败")
+    deps.add_argument("--no-run", action="store_true", help="不执行 sources.json 里的 check 命令")
+    deps.add_argument("--quiet", action="store_true", help="齐全时不输出")
+    deps.add_argument("--verbose", action="store_true", help="齐全时也展开完整表格")
+    deps.add_argument("--timeout", type=int, default=15, help="单条检查命令超时秒数")
+    deps.add_argument("--emit", action="store_true", help="生成可随工作流分发的 scripts/check_deps.py")
+    deps.add_argument("--json", action="store_true")
+    deps.set_defaults(func=cmd_deps)
+
     route = sub.add_parser("route", help="生成或更新全局 AGENTS.md 的技能路由段")
     route.add_argument("--write", help="写入指定的 AGENTS.md;省略则只打印")
     route.set_defaults(func=cmd_route)
@@ -2428,6 +3821,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict",
         action="store_true",
         help="把阶段缺判据/停点也列为阻断项",
+    )
+    check.add_argument(
+        "--portable",
+        action="store_true",
+        help="把依赖来源缺失也列为阻断项",
+    )
+    check.add_argument(
+        "--sources",
+        action="store_true",
+        help="显示依赖来源缺失，但不阻断",
     )
     check.set_defaults(func=cmd_check)
 

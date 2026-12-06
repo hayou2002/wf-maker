@@ -204,6 +204,8 @@ py -3 <wf-maker>/scripts/wf.py unlink <工作流> <技能>         # 引用改�
 
 改完 `check` 会按新方式重新比对。内置改引用前先确认原技能还在，副本删掉就没了。
 
+内置后先做隐私检查：确认副本没有 `.env`、真实 IP、主机名、账号、邮箱和私钥路径；示例文件改成占位符，真实凭据只留本机。改过副本后更新 `bundle.digest`，再跑 `deps --portable`。
+
 ## 隐藏技能
 
 目的：让某个技能不再出现在某个宿主的技能列表里，但文件和工作流引用都还在。
@@ -244,9 +246,17 @@ py -3 <wf-maker>/scripts/wf.py unhide <技能> --agent <宿主> --apply
 ```bash
 py -3 <wf-maker>/scripts/wf.py env <工作流>                # 重新生成 references/environment.md
 py -3 <wf-maker>/scripts/wf.py env <工作流> --install-plan # 附带可执行的恢复命令
+py -3 <wf-maker>/scripts/wf.py deps <工作流> --bootstrap   # 首次使用：全量探测并记状态
+py -3 <wf-maker>/scripts/wf.py deps <工作流> --bootstrap --yes # 首次并自动补装
+py -3 <wf-maker>/scripts/wf.py deps <工作流> --need 技能名  # 后续按需检查/补装
+py -3 <wf-maker>/scripts/wf.py deps <工作流> --portable    # 分享前：来源缺失也算失败
+py -3 <wf-maker>/scripts/wf.py deps <工作流> --emit        # 生成 scripts/check_deps.py
+py -3 <wf-maker>/scripts/wf.py source <工作流> <技能> --repo owner/repo --subpath 路径
 ```
 
-清单里记录：每个依赖的来源、安装方式、是不是内置、需要哪些凭据（只写位置）。换机器时按清单逐项装回来，再用 `check` 核对版本。
+清单里记录：每个依赖的来源、版本、安装方式、检查命令、是不是内置、需要哪些凭据（只写位置）。换机器时先跑 `deps --bootstrap`，缺的用 `--fix` 装回来，再用 `check` 核对版本。
+
+首次使用主动全量探测；之后同一份依赖清单不重复扫。真正用到某个依赖却发现没有时，用 `--need 名字` 触发补装和复查。`deps` 是体检，不改文件；`--fix` 才会安装，默认逐项确认，非交互环境要显式加 `--yes`。首次齐全只回一行，之后默认静默；`--quiet` 首次也静默。分享前必须跑一次 `deps --portable`，确认没有「来源缺失」；确实不便分发的私有依赖标 `source.private: true`。
 
 清单是生成物，不要手改。要改内容就改 `sources.json` 里的字段，或重跑 `link` / `bundle`，然后重新生成。
 

@@ -3,7 +3,7 @@ name: wf-maker
 description: "新建、更新或检查 wf- 工作流时先走这条：把反复出现的流程做成工作流 Skill，登记依赖、查漂移、管脚本。用户说「做成工作流 skill」「整理成一套流程」「更新/检查某个工作流」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流本身的业务；单个 Skill 的创建与整改交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.3"
+  version: "0.0.4"
 ---
 
 # wf-maker
@@ -44,7 +44,7 @@ py -3 scripts/wf.py scan --match "关键词"
 ## 创建：轻量
 
 1. **出大纲**：从用户描述和相关技能提炼 3–5 个阶段，每阶段只写目标、产出、大概用哪个技能；先问清起止、几种情况和谁在用。
-2. **生成登记**：`wf.py new` 建骨架，或阶段已想清时用 `wf.py build --spec` 一次生成；依赖用 `link` 登记。
+2. **生成登记**：`wf.py new` 建骨架，或阶段已想清时用 `wf.py build --spec` 一次生成；依赖用 `link` 登记，必须写清来源（`--repo` / `--url` / `--install`），私有依赖标 `--private`。
 3. **自检**：`check --strict` + `validate`；判据和停点可先留待补项，转正前补齐；没补完就保持 `draft`。
 
 写完大纲停下等用户确认，再进第 2 步。
@@ -54,7 +54,7 @@ py -3 scripts/wf.py scan --match "关键词"
 1. **出大纲**：5–9 个阶段，每阶段写清接手、交出、判据、停点；`SKILL.md` 只留阶段表，`playbook.md` 先按阶段写全。写完停下等确认。
 2. **查参考与候选**：先跑 `scan --match "reference-library 参考库"` 找本机共享库，没有就跳过；再列必用、可选、无关三档。提到的技能、路径、命令先实测，没跑过标「未验证」。
 3. **定融合方式**：默认引用；有 GitHub 上游不内置，确需快照才加 `--snapshot`；插件提供的只登记来源。把融合表给用户勾完再动手。
-4. **生成登记**：`wf.py build --spec` 一次生成并自检，规格见 [workflow-spec.example.json](assets/workflow-spec.example.json)；手工补依赖用 `link` / `bundle`；重复动作用 `script new`，复用已有脚本用 `script attach`；场景 SOP 只在用户点名时加进工作流的 sops 子目录。
+4. **生成登记**：`wf.py build --spec` 一次生成并自检，规格见 [workflow-spec.example.json](assets/workflow-spec.example.json)；手工补依赖用 `link` / `bundle`，每个依赖写清「是什么、从哪来、什么版本、怎么装、怎么验」；重复动作用 `script new`，复用已有脚本用 `script attach`；场景 SOP 只在用户点名时加进工作流的 sops 子目录。
 5. **自检收尾**：`check --strict` 逐阶段查判据和停点，`validate` 查结构；校验器不在时标「未校验」，不算通过。再做一次体系回看：新内容是不是放在最顺的位置、有没有重复或体量超线；见 [lifecycle.md](references/lifecycle.md)。
 
 融合取舍见 [fusion-rules.md](references/fusion-rules.md)；文件结构与写作要求见 [workflow-format.md](references/workflow-format.md)。
@@ -93,6 +93,9 @@ py -3 scripts/wf.py scan --match "关键词"
 - **治理**：每月 `audit`，每季度或每用 10 次做一次深审；连续两次补同一处、体量接近上限、依赖连续漂移时进入翻新。清单见 [governance.md](references/governance.md)。
 - **好用检测**：深审或翻新前跑 `usability <工作流>`，做完三场试用再决定保留、改写、合并或退役；评分见 [usability.md](references/usability.md)。
 - **脚本过时**：先分「世界出问题 / 环境缺件 / 旧假设失效」，只有第三类才改脚本。
+- **依赖体检**：首次用 `deps <工作流> --bootstrap`（要自动装加 `--yes`）做一次全量探测；之后不重复扫，某一步真正用到依赖却发现没有时，用 `deps <工作流> --need 名字` 补装并复查。分享前 `deps --portable` 必须没有来源缺口。
+- **来源登记**：技能依赖至少有 `repo` / `url` / `install` 之一；找不到公开来源就 `bundle` 内置并清私人信息，确实不能分发才 `private`；系统依赖只写流程专用件。只写本机路径不算可复现。
+- **可分发检查器**：`new` / `build` 默认已生成工作流自己的 `check_deps.py`；旧工作流用 `deps --emit` 补。接收者第一次跑 `--bootstrap`，以后用到时跑 `--need`。
 - **环境清单**：改完 `sources.json` 跑 `env` 重新生成，不手改生成物。
 - **体量**：SKILL 150 行、playbook 300 行、habits 120 行是警戒线；超了按 [lifecycle.md](references/lifecycle.md) 先减后拆。
 - **文件治理**：新建或翻新时检查五区、日志位置和清理边界；缺了按 [file-governance.md](references/file-governance.md) 补。
@@ -117,6 +120,8 @@ py -3 scripts/wf.py scan --match "关键词"
 - C2 删除、覆盖、发布、改全局 `AGENTS.md`：先说明影响再动手。
 - C3 密钥值不进工作流、清单、对话或日志。
 - C4 技能正文不抄进工作流，只登记引用；内置只做快照。
+- C5 依赖必须可复现：来源、版本、安装、检查写全；无公开来源优先内置并清私人信息；只写本机路径不算。
+- C6 缺依赖先装再开工：首次 `--bootstrap` 全量探测；之后用到发现缺失再 `--need`，装好复查通过再继续。
 
 完整字段与执行证据见 [constraints.md](references/constraints.md)。
 
@@ -130,7 +135,9 @@ py -3 scripts/wf.py scan --match "关键词"
 
 ## 资源导航
 
-- [workflow-format.md](references/workflow-format.md)：文件结构、`sources.json` 字段、触发描述与版本规则。
+- [workflow-format.md](references/workflow-format.md)：文件结构、触发描述与版本规则。
+- [sources.md](references/sources.md)：`sources.json` 完整字段、来源、版本、哈希与配置。
+- [dependencies.md](references/dependencies.md)：首次探测、按需补装、来源完整性与分享前检查。
 - [writing.md](references/writing.md)：人话、AI 规则句、重点强调与约束的写法。
 - [fusion-rules.md](references/fusion-rules.md)：定档、大纲提炼、候选筛选、融合方式。
 - [maintenance.md](references/maintenance.md)：快照、升版、脚本过时、隐藏、恢复、删除。

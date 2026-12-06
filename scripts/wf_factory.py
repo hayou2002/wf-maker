@@ -83,6 +83,25 @@ def validate_spec(spec: dict) -> list[str]:
             errors.append(f"脚本 {index} 缺少 name")
         if not script.get("purpose"):
             errors.append(f"脚本 {index} 缺少 purpose")
+    for index, dependency in enumerate(spec.get("dependencies") or [], 1):
+        name = str(dependency.get("name") or "").strip()
+        if not name:
+            errors.append(f"依赖 {index} 缺少 name")
+            continue
+        if not any(dependency.get(key) for key in ("repo", "url", "install", "private", "provider")):
+            errors.append(
+                f"依赖 {name} 缺少来源：写 repo / url / install，"
+                "本机私有依赖就标 private: true。"
+            )
+    for index, item in enumerate(spec.get("system") or [], 1):
+        name = str(item.get("name") or "").strip()
+        if not name:
+            errors.append(f"系统依赖 {index} 缺少 name")
+            continue
+        if not item.get("install") and not item.get("url"):
+            errors.append(f"系统依赖 {name} 缺少 install 或 url")
+        if not item.get("check"):
+            errors.append(f"系统依赖 {name} 缺少 check")
     for index, constraint in enumerate(spec.get("constraints") or [], 1):
         missing = [key for key in REQUIRED_CONSTRAINT_KEYS if not constraint.get(key)]
         if missing:
@@ -151,6 +170,12 @@ def render_skill_md(spec: dict) -> str:
     lines.extend(
         [
             "",
+            "## 开工",
+            "",
+            "- 第一次用：有 `scripts/check_deps.py` 就跑 `py -3 scripts/check_deps.py --bootstrap`；缺的按提示安装。",
+            "- 以后：不主动全量检查；某一步真正用到依赖却发现没有时，跑 `py -3 scripts/check_deps.py --need 依赖名`。",
+            "- 没有 `scripts/check_deps.py` 时，按 [environment.md](references/environment.md) 手动安装。",
+            "",
             "## 阶段",
             "",
             "| 阶段 | 做什么 | 用哪个技能 | 产出 |",
@@ -193,7 +218,8 @@ def render_skill_md(spec: dict) -> str:
             "",
             "## 依赖与环境",
             "",
-            "见 [environment.md](references/environment.md)，由 wf-maker 生成。",
+            "见 [environment.md](references/environment.md)，由 wf-maker 生成。第一次用先跑",
+            "`py -3 scripts/check_deps.py --bootstrap`；以后按需，用到发现缺失再 `--need 依赖名`。",
             "",
             "## 详细步骤",
             "",
@@ -321,6 +347,7 @@ def write_spec(spec: dict, root: Path) -> Path:
         "schema": WORKFLOW_SCHEMA,
         "maker": "",
         "reviewed": "",
+        "system": spec.get("system") or [],
         "sources": [],
     }
     (target / "sources.json").write_text(json.dumps(sources, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -386,6 +413,12 @@ def main() -> int:
                 script.get("ref"),
             )
         )
+    try:
+        from wf import emit_portable_checker, load_sources
+
+        emit_portable_checker(target, load_sources(target))
+    except Exception as exc:
+        print(f"[注意] 独立检查器没生成：{exc}", file=sys.stderr)
     checks = []
     if not args.skip_checks:
         checks.append(("env", run_cmd([sys.executable, str(wf), "env", str(target)])))
@@ -393,6 +426,17 @@ def main() -> int:
             cmd = [sys.executable, str(wf), "link", str(target), dependency["name"], "--uses", dependency["uses"]]
             if dependency.get("provider"):
                 cmd += ["--provider", dependency["provider"]]
+            for flag, key in (
+                ("--repo", "repo"),
+                ("--subpath", "subpath"),
+                ("--url", "url"),
+                ("--install", "install"),
+                ("--version", "version"),
+            ):
+                if dependency.get(key):
+                    cmd += [flag, str(dependency[key])]
+            if dependency.get("private"):
+                cmd.append("--private")
             checks.append((f"link:{dependency['name']}", run_cmd(cmd)))
         checks.append(("check", run_cmd([sys.executable, str(wf), "check", str(target), "--strict"])))
         checks.append(("validate", run_cmd([sys.executable, str(wf), "validate", str(target)])))
