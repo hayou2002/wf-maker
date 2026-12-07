@@ -3355,9 +3355,55 @@ def check_sops(wf_dir: Path) -> list[str]:
             notes.append("[提示] SOP 索引没提模板，新增场景容易各写各的。")
     if not (sops / "_template.md").is_file():
         notes.append("[提示] 没有 _template.md，新增场景 SOP 会缺统一骨架。")
+    notes.extend(check_sop_folders(sops))
     skill = read_text(wf_dir / "SKILL.md") or ""
     if "sops/index.md" not in skill and "SOP" not in skill:
         notes.append("[提示] SKILL.md 没提场景 SOP，SOP 多了会找不到入口。")
+    return notes
+
+
+def check_sop_folders(sops: Path) -> list[str]:
+    """SOP 正文只讲流程；经验放同名文件夹，按 00-index 的编号按需读。"""
+    notes: list[str] = []
+    for doc in sorted(sops.glob("*.md")):
+        if doc.stem == "index" or doc.stem.startswith("_"):
+            continue
+        line_count = len((read_text(doc) or "").splitlines())
+        folder = sops / doc.stem
+        if not folder.is_dir():
+            if line_count > 150:
+                notes.append(
+                    f"[体量] sops/{doc.name} 共 {line_count} 行，超过 150；"
+                    f"建 sops/{doc.stem}/ 放经验，正文只留流程。"
+                )
+            continue
+        folder_index = folder / "00-index.md"
+        if not folder_index.is_file():
+            notes.append(f"[提示] sops/{doc.stem}/ 缺 00-index.md，经验文件没有入口。")
+        else:
+            index_text = read_text(folder_index) or ""
+            if len(index_text.splitlines()) > 20:
+                notes.append(f"[体量] sops/{doc.stem}/00-index.md 超过 20 行；只留文件、步骤和读取时机。")
+            for link in SOP_LINK_RE.findall(index_text):
+                if link.startswith(("http:", "https:", "#")):
+                    continue
+                if not (folder / link).resolve().exists():
+                    notes.append(f"[注意] sops/{doc.stem}/00-index.md 指向不存在的文件：{link}")
+        for child in sorted(folder.rglob("*.md")):
+            relative = child.relative_to(folder).as_posix()
+            if relative == "00-index.md":
+                continue
+            child_lines = len((read_text(child) or "").splitlines())
+            if child_lines > 120:
+                notes.append(
+                    f"[体量] sops/{doc.stem}/{relative} 共 {child_lines} 行，超过 120；"
+                    "一个文件只讲一个主题，超了再拆。"
+                )
+        if line_count > 150:
+            notes.append(f"[体量] sops/{doc.name} 共 {line_count} 行，超过 150；把细节移到 sops/{doc.stem}/。")
+    for folder in sorted(path for path in sops.iterdir() if path.is_dir()):
+        if not folder.name.startswith("_") and not (sops / f"{folder.name}.md").is_file():
+            notes.append(f"[注意] sops/{folder.name}/ 没有同名 SOP 正文 {folder.name}.md。")
     return notes
 
 

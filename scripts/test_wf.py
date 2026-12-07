@@ -650,5 +650,55 @@ class SourceGapTest(unittest.TestCase):
         self.assertEqual(wf.source_gap(entry), "")
 
 
+class SopFolderTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.sops = self.root / "references" / "sops"
+        self.sops.mkdir(parents=True)
+        (self.root / "SKILL.md").write_text("# demo\n\nSOP 入口见 references/sops/index.md。\n", encoding="utf-8")
+        (self.sops / "index.md").write_text("[live](live.md)\n\n模板见 _template.md。\n", encoding="utf-8")
+        (self.sops / "_template.md").write_text("# 场景\n", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, relative: str, line_count: int) -> Path:
+        path = self.sops / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# x\n" + "line\n" * line_count, encoding="utf-8")
+        return path
+
+    def test_long_sop_without_folder_is_flagged(self):
+        self.write("live.md", 151)
+        notes = wf.check_sops(self.root)
+        self.assertTrue(any("超过 150；建 sops/live/" in note for note in notes))
+
+    def test_sop_folder_requires_index(self):
+        self.write("live.md", 10)
+        self.write("live/01-baseline.md", 10)
+        notes = wf.check_sops(self.root)
+        self.assertTrue(any("sops/live/ 缺 00-index.md" in note for note in notes))
+
+    def test_folder_index_links_are_checked(self):
+        self.write("live.md", 10)
+        self.write("live/00-index.md", 3)
+        (self.sops / "live" / "00-index.md").write_text("[missing](99-missing.md)\n", encoding="utf-8")
+        notes = wf.check_sops(self.root)
+        self.assertTrue(any("99-missing.md" in note for note in notes))
+
+    def test_orphan_folder_is_flagged(self):
+        self.write("live/00-index.md", 3)
+        notes = wf.check_sops(self.root)
+        self.assertTrue(any("没有同名 SOP 正文 live.md" in note for note in notes))
+
+    def test_well_formed_folder_is_clean(self):
+        self.write("live.md", 20)
+        self.write("live/00-index.md", 3)
+        (self.sops / "live" / "00-index.md").write_text("[baseline](01-baseline.md)\n", encoding="utf-8")
+        self.write("live/01-baseline.md", 20)
+        notes = wf.check_sops(self.root)
+        self.assertFalse(any("sops/live/" in note for note in notes))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

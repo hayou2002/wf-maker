@@ -3,7 +3,7 @@ name: wf-maker
 description: "新建、更新或检查 wf- 工作流时先走这条：把反复出现的流程做成工作流 Skill，登记依赖、查漂移、管脚本。用户说「做成工作流 skill」「整理成一套流程」「更新/检查某个工作流」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流本身的业务；单个 Skill 的创建与整改交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.4"
+  version: "0.0.5"
 ---
 
 # wf-maker
@@ -71,6 +71,7 @@ py -3 scripts/wf.py scan --match "关键词"
 - `playbook.md`：阶段索引；一句话判据、细节跳转、停点。
 - 阶段文档：单个阶段的命令、失败处理和验收细节，放在工作流自己的 references 下。
 - 领域经验：放进该领域自己的库文档（如 `toast/HANA/docs/`），工作流只链接，不复制。
+- 场景 SOP：`sops/<场景>.md` 只写流程；字段口径、命令、模式库、模板与案例放同名 `sops/<场景>/`，正文按步骤指过去，不内联。
 - `habits.md` / `aftercare.md`：跨阶段红线与收尾清单。
 
 经验与库文档不属于工作流本体；工作流只负责在正确阶段指向它们。
@@ -78,8 +79,7 @@ py -3 scripts/wf.py scan --match "关键词"
 体量线是外置信号，不是删除指令。工作流内置的模板、脚本、经验变多时，先移到独立库
 或领域文档，再在对应阶段留入口；不要为了压行数删掉仍然有用的内容。
 
-任何会超过一屏的文档，开头先放「索引」，再写详细内容。新增 `references/` 文件后，
-必须能从 `SKILL.md` 直接到达，否则 `validate` 报 `reference-unreachable`。
+任何会超过一屏的文档，开头先放「索引」，再写详细内容；新增 `references/` 文件后必须能从 `SKILL.md` 直接到达，否则 `validate` 报 `reference-unreachable`。
 
 ## 维护
 
