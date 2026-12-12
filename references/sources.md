@@ -11,7 +11,7 @@
   "created": "2026-01-01",
   "updated": "2026-01-01",
   "schema": 2,
-  "maker": "0.0.4",
+  "maker": "0.0.6",
   "reviewed": "2026-01-01",
   "env_digest": "…",
   "system": [

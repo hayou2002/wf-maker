@@ -336,6 +336,37 @@ class ScaffoldContractTest(unittest.TestCase):
         self.assertIn("## 重点强调与约束", text)
         self.assertIn("references/constraints.md", text)
 
+    def test_factory_renders_non_goals(self):
+        spec = {
+            "name": "wf-demo",
+            "title": "演示",
+            "summary": "摘要",
+            "stages": [],
+            "triggers": ["演示"],
+            "exclusions": ["无关"],
+            "non_goals": ["本期不做 A"],
+        }
+        for text in (
+            wf_factory.render_skill_md(spec),
+            wf_factory.render_playbook(spec),
+            wf_factory.render_readme(spec),
+        ):
+            self.assertIn("本期不做", text)
+            self.assertIn("本期不做 A", text)
+
+    def test_new_skill_has_non_goals_placeholder(self):
+        self.assertIn("## 本期不做", wf.new_skill_md("wf-demo", "演示"))
+
+class VersionCarryTest(unittest.TestCase):
+    def test_patch_99_carries_to_minor(self):
+        self.assertEqual(wf.policy_bump_level("0.1.99", "patch"), "minor")
+
+    def test_patch_98_stays_patch(self):
+        self.assertEqual(wf.policy_bump_level("0.1.98", "patch"), "patch")
+
+    def test_explicit_minor_is_kept(self):
+        self.assertEqual(wf.policy_bump_level("0.1.10", "minor"), "minor")
+
 
 class DigestMetadataTest(unittest.TestCase):
     def test_metadata_changes_do_not_trigger_drift(self):

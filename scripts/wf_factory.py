@@ -102,6 +102,10 @@ def validate_spec(spec: dict) -> list[str]:
             errors.append(f"系统依赖 {name} 缺少 install 或 url")
         if not item.get("check"):
             errors.append(f"系统依赖 {name} 缺少 check")
+    for index, item in enumerate(spec.get("non_goals") or [], 1):
+        if not str(item).strip():
+            errors.append(f"non_goals 第 {index} 项不能为空")
+
     for index, constraint in enumerate(spec.get("constraints") or [], 1):
         missing = [key for key in REQUIRED_CONSTRAINT_KEYS if not constraint.get(key)]
         if missing:
@@ -122,6 +126,7 @@ def validate_spec(spec: dict) -> list[str]:
             description,
             str(spec.get("summary") or ""),
             "\n".join(as_list(spec.get("redlines"))),
+            "\n".join(as_list(spec.get("non_goals"))),
             "\n".join(as_list(spec.get("glossary"))),
             json.dumps(spec.get("extra_files") or {}, ensure_ascii=False),
             json.dumps(spec.get("constraints") or [], ensure_ascii=False),
@@ -140,6 +145,7 @@ def render_skill_md(spec: dict) -> str:
     description = render_description(spec).replace('"', '\\"')
     triggers = as_list(spec.get("triggers"))
     exclusions = as_list(spec.get("exclusions"))
+    non_goals = as_list(spec.get("non_goals"))
     stages = spec["stages"]
     redlines = as_list(spec.get("redlines"))
     references = dict(spec.get("references") or {})
@@ -167,6 +173,9 @@ def render_skill_md(spec: dict) -> str:
     lines.extend(f"- {item}" for item in triggers)
     lines.extend(["", "不整段走这里：", ""])
     lines.extend(f"- {item}" for item in exclusions)
+    if non_goals:
+        lines.extend(["", "## 本期不做", ""])
+        lines.extend(f"- {item}" for item in non_goals)
     lines.extend(
         [
             "",
@@ -212,7 +221,7 @@ def render_skill_md(spec: dict) -> str:
             "",
             "## 维护与治理",
             "",
-            "- 版本：同一维护批次收口 +0.0.1，用 `wf.py bump` 记录；只是调用本工作流做事、只读检查、刷新依赖基线都不升版。",
+            "- 版本：每个维护批次只 +0.0.1，补丁号满 100 进次版本；用 `wf.py bump` 记录，只是调用本工作流做事、只读检查、刷新依赖基线都不升版。",
             "- 体检：每月 `audit`；每季度或每用 10 次跑 `usability` 并做三场试用；schema 落后或连续两次补同一处时按 wf-maker 的 `lifecycle.md` 翻新。",
             "- 记录：改动原因写进 `sources.json` 的 `history`，不抄 diff。",
             "",
@@ -240,6 +249,11 @@ def render_playbook(spec: dict) -> str:
     if glossary:
         lines.extend(["## 名词速查", ""])
         lines.extend(f"- {item}" for item in glossary)
+        lines.append("")
+    non_goals = as_list(spec.get("non_goals"))
+    if non_goals:
+        lines.extend(["## 本期不做", ""])
+        lines.extend(f"- {item}" for item in non_goals)
         lines.append("")
     for stage in spec["stages"]:
         lines.extend([f"## {stage['name']}", "", f"目标是{stage['what']}", ""])
@@ -301,9 +315,16 @@ def render_readme(spec: dict) -> str:
         "",
         str(spec.get("summary") or spec["title"]).strip(),
         "",
+    ]
+    non_goals = as_list(spec.get("non_goals"))
+    if non_goals:
+        lines.extend(["## 本期不做", ""])
+        lines.extend(f"- {item}" for item in non_goals)
+        lines.append("")
+    lines.extend([
         "## 阶段",
         "",
-    ]
+    ])
     for stage in spec["stages"]:
         lines.append(f"- {stage['name']}：{stage['deliver']}")
     lines.extend(

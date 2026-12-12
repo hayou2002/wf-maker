@@ -83,3 +83,9 @@ py -3 scripts/wf.py deps wf-xxx --emit
 ```
 
 要求：没有「缺失」「版本不符」「来源缺失」。`new` / `build` 默认会生成 `scripts/check_deps.py`；旧工作流用 `--emit` 补。接收者第一次跑 `--bootstrap`，以后用到时跑 `--need`。
+
+## 首次上手与凭据
+
+- 缺依赖时，脚本只输出「缺什么、怎么装、装完跑哪条复查」，不要迫使 AI 去读脚本源码。
+- 需要 API Key 时，不要求用户把明文贴进对话；用本机环境变量或系统凭据库，文档只写变量名和位置。
+- 注册与配置步骤写进 README 或 `environment.md` 的「自定义配置」，不写进 `SKILL.md` 主体。

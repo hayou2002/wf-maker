@@ -738,6 +738,16 @@ def version_tuple(value: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", str(value or ""))[:3])
 
 
+def policy_bump_level(current: str, level: str) -> str:
+    """Patch 每次只加 0.0.1；补丁号到 99 时下一次进位到次版本。"""
+    if level != "patch":
+        return level
+    parts = version_tuple(current)
+    if len(parts) >= 3 and parts[2] >= 99:
+        return "minor"
+    return level
+
+
 def version_matches(expected: str, actual: str) -> bool:
     expected = str(expected or "").strip()
     actual = str(actual or "").strip()
@@ -2039,6 +2049,10 @@ metadata:
 
 TODO：写清哪些场景整段按这里走，以及单个细分任务直接找对应技能、不必走这里的边界。
 
+## 本期不做
+
+TODO：写清这期明确不做什么，防止范围膨胀。
+
 ## 开工
 
 第一次用先做一次依赖自检（有 `scripts/check_deps.py` 就跑 `--bootstrap`）；以后按需，用到发现缺失再 `--need 依赖名`。
@@ -2069,7 +2083,7 @@ TODO：写清哪些场景整段按这里走，以及单个细分任务直接找�
 
 ## 维护与治理
 
-- 版本：同一维护批次收口 +0.0.1，用 `wf.py bump` 记录；只是调用本工作流做事、只读检查、刷新依赖基线都不升版。
+- 版本：每个维护批次只 +0.0.1，补丁号满 100 进次版本；用 `wf.py bump` 记录，只是调用本工作流做事、只读检查、刷新依赖基线都不升版。
 - 体检：每月 `audit`；每季度或每用 10 次跑 `usability` 并做三场试用；schema 落后或连续两次补同一处时按 wf-maker 的 `lifecycle.md` 翻新。
 - 记录：改动原因写进 `sources.json` 的 `history`，不抄 diff。
 
@@ -3593,7 +3607,10 @@ def append_history(skill_dir: Path, version: str, reason: str) -> Path | None:
 
 def cmd_bump(args) -> int:
     skill_dir = resolve_target(args.target)
-    extra = ["--bump", args.level]
+    level = policy_bump_level(skill_version(skill_dir), args.level)
+    if level != args.level and not args.json:
+        print(f"补丁号满 100，自动进位：{args.level} → {level}")
+    extra = ["--bump", level]
     if args.write:
         extra.append("--write")
     code = run_creator_script(args, args.target, "version_skill.py", extra)
