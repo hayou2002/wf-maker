@@ -101,8 +101,6 @@ npx skills add hayou2002/wf-maker
 - [wf-design](https://github.com/hayou2002/wf-design)：网页、界面、交互与视觉设计
 - [wf-office](https://github.com/hayou2002/wf-office)：Word、PPT 与办公文档
 - [wf-vibecode](https://github.com/hayou2002/wf-vibecode)：日常 Vibe Coding
-- [wf-dsh-plugin](https://github.com/hayou2002/wf-dsh-plugin)：给 DeepSeek Harness 写插件
-- [wf-dsh-to-hana](https://github.com/hayou2002/wf-dsh-to-hana)：把 DSH 插件移植成 Hana 扩展应用
 - [wf-study](https://github.com/hayou2002/wf-study)：学习与备考
 - [wf-wps-kb](https://github.com/hayou2002/wf-wps-kb)：WPS 个人知识库写入与读取
 
