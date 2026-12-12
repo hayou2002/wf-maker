@@ -2650,6 +2650,253 @@ def render_router() -> str:
     return "\n".join(lines)
 
 
+
+CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+ASCII_WORD_RE = re.compile(r"[a-z0-9][a-z0-9._-]{1,}")
+TRIGGER_STOPWORDS = {
+    "工作流", "技能", "流程", "步骤", "阶段", "用法", "使用", "需要", "可以",
+    "这个", "那个", "什么", "怎么", "不是", "不要", "触发", "场景", "任务",
+    "产物", "判断", "标准", "维护", "更新", "检查", "支持", "负责", "适合",
+    "直接", "完整", "用户", "时候", "然后", "还是", "以及", "一个", "多个",
+    "每次", "先走", "这条", "用于", "不用于", "做", "走", "用",
+    "工作", "不用", "当用", "时使", "户要", "作流", "走这", "发场", "展应",
+    "习材", "理本", "件开", "再按", "或要", "与参", "只做", "做成", "时先", "也不", "用时",
+}
+
+
+def semantic_tokens(text: str) -> set[str]:
+    """把中英文描述切成可比的短语集合；中文用二元字，英文用单词。"""
+    low = text.lower()
+    tokens = {word for word in ASCII_WORD_RE.findall(low) if len(word) > 1}
+    for run in CJK_RUN_RE.findall(low):
+        if len(run) == 1:
+            tokens.add(run)
+            continue
+        for index in range(len(run) - 1):
+            tokens.add(run[index : index + 2])
+    return {token for token in tokens if token not in TRIGGER_STOPWORDS}
+
+
+def trigger_scope_text(description: str) -> str:
+    """只保留触发范围，去掉「不用于」之后的排除边界。"""
+    text = description
+    for marker in ("。不用于", "；不用于", ";不用于", "不用于", "不要用于", "不适用于"):
+        cut = text.find(marker)
+        if cut > 0:
+            text = text[:cut]
+            break
+    return text
+
+
+def workflow_profile(wf_dir: Path) -> dict:
+    data = load_sources(wf_dir)
+    skill = read_text(wf_dir / "SKILL.md") or ""
+    fields = parse_frontmatter(skill)
+    description = str(fields.get("description", "")).strip()
+    text = " ".join(
+        part
+        for part in (
+            data.get("title", ""),
+            trigger_scope_text(description),
+            data.get("route", ""),
+        )
+        if part
+    )
+    return {
+        "name": data.get("workflow") or wf_dir.name,
+        "title": data.get("title") or fields.get("name") or wf_dir.name,
+        "description": description,
+        "route": str(data.get("route", "")).strip(),
+        "tokens": semantic_tokens(text),
+    }
+
+
+def overlap_rows(profiles: list[dict], limit: int = 5) -> list[dict]:
+    results = []
+    for index, profile in enumerate(profiles):
+        rivals = []
+        for other_index, other in enumerate(profiles):
+            if index == other_index:
+                continue
+            shared = profile["tokens"] & other["tokens"]
+            if not shared:
+                continue
+            score = len(shared) / max(1, min(len(profile["tokens"]), len(other["tokens"])))
+            rivals.append(
+                {
+                    "name": other["name"],
+                    "title": other["title"],
+                    "score": round(score, 3),
+                    "shared": sorted(shared)[:12],
+                }
+            )
+        rivals.sort(key=lambda item: (-item["score"], item["name"]))
+        results.append(
+            {
+                "name": profile["name"],
+                "title": profile["title"],
+                "rivals": rivals[: max(0, limit)],
+            }
+        )
+    return results
+
+
+def cmd_overlap(args) -> int:
+    names = [args.workflow] if args.workflow else []
+    if names:
+        targets = [need_wf(names[0])]
+    else:
+        targets = list_workflows()
+    if not targets:
+        print("还没有任何工作流。先建一个再查重叠。")
+        return 0
+    profile_by_path = {wf_dir.resolve(): workflow_profile(wf_dir) for wf_dir in list_workflows()}
+    payload = []
+    for wf_dir in targets:
+        profile = profile_by_path.get(wf_dir.resolve()) or workflow_profile(wf_dir)
+        rivals = []
+        for other in profile_by_path.values():
+            if other["name"] == profile["name"]:
+                continue
+            shared = profile["tokens"] & other["tokens"]
+            if not shared:
+                continue
+            score = len(shared) / max(1, min(len(profile["tokens"]), len(other["tokens"])))
+            if score < args.min_score:
+                continue
+            rivals.append(
+                {
+                    "name": other["name"],
+                    "title": other["title"],
+                    "score": round(score, 3),
+                    "shared": sorted(shared)[:12],
+                }
+            )
+        rivals.sort(key=lambda item: (-item["score"], item["name"]))
+        payload.append({"name": profile["name"], "title": profile["title"], "rivals": rivals[: args.limit]})
+    if args.json:
+        print(json.dumps({"reports": payload}, ensure_ascii=False, indent=2))
+        return 0
+    for report in payload:
+        print(f"{report['name']}（{report['title']}）")
+        if not report["rivals"]:
+            print(f"  没有超过 {args.min_score:.2f} 的近似工作流。")
+            continue
+        for rival in report["rivals"]:
+            shared = "、".join(rival["shared"][:8])
+            print(f"  {rival['score']:.3f}  {rival['name']}  共有：{shared}")
+        print("  处理：读对方 description，补一条「不用于」或收窄触发词；不要把两条流程都留给用户猜。")
+    return 0
+
+
+def trigger_phrases(description: str) -> list[str]:
+    text = description
+    if "触发场景" in text:
+        text = text.split("触发场景", 1)[1]
+    for marker in ("。不用于", "；不用于", ";不用于", "不用于"):
+        if marker in text:
+            text = text.split(marker, 1)[0]
+    parts = re.split(r"[、，,；;。]", text)
+    phrases: list[str] = []
+    for part in parts:
+        clean = part.strip(" ：:。.;；")
+        if 2 <= len(clean) <= 40 and clean not in phrases:
+            phrases.append(clean)
+    return phrases[:8]
+
+
+def trigger_digest(description: str) -> str:
+    return "sha256:" + hashlib.sha256(description.encode("utf-8")).hexdigest()
+
+
+def trigger_eval_notes(wf_dir: Path) -> list[str]:
+    path = wf_dir / "evals" / "trigger-queries.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"[评测] evals/trigger-queries.json 读不了：{exc}"]
+    notes = []
+    skill = read_text(wf_dir / "SKILL.md") or ""
+    description = str(parse_frontmatter(skill).get("description", "")).strip()
+    if data.get("description_digest") and data.get("description_digest") != trigger_digest(description):
+        notes.append("[评测] 触发测试早于当前 description；改完描述后重跑 `wf.py trigger <工作流> --write --force` 并复验。")
+    if not data.get("positive") or not data.get("negative"):
+        notes.append("[评测] 触发测试的 positive / negative 还没填完；先补真实原话和近邻负例。")
+    return notes
+
+
+def cmd_trigger(args) -> int:
+    wf_dir = need_wf(args.workflow)
+    data = load_sources(wf_dir)
+    skill = read_text(wf_dir / "SKILL.md") or ""
+    fields = parse_frontmatter(skill)
+    description = str(fields.get("description", "")).strip()
+    positives = trigger_phrases(description)
+    if not positives:
+        positives = [str(data.get("title") or wf_dir.name)]
+    target_profile = workflow_profile(wf_dir)
+    candidates = []
+    for other in list_workflows():
+        if other.resolve() == wf_dir.resolve():
+            continue
+        other_profile = workflow_profile(other)
+        shared = target_profile["tokens"] & other_profile["tokens"]
+        score = len(shared) / max(1, min(len(target_profile["tokens"]), len(other_profile["tokens"])))
+        candidates.append(
+            {
+                "name": other_profile["name"],
+                "title": other_profile["title"],
+                "description": other_profile["description"][:120],
+                "overlap": round(score, 3),
+            }
+        )
+    candidates.sort(key=lambda item: (-item["overlap"], item["name"]))
+    negative_hints = candidates[:8]
+    payload = {
+        "workflow": data.get("workflow") or wf_dir.name,
+        "description": description,
+        "description_digest": trigger_digest(description),
+        "runs": max(1, args.runs),
+        "positive": positives,
+        "negative": [],
+        "negative_hints": negative_hints,
+        "pass_rule": "正例至少 80% 命中；负例误触发不超过 20%；每条跑 3 次。",
+        "created": today(),
+    }
+    target = wf_dir / "evals" / "trigger-queries.json"
+    if args.write:
+        if target.exists() and not args.force:
+            raise SystemExit(f"{target} 已存在；确要重写加 --force，避免覆盖已有测试结果。")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        readme = target.parent / "README.md"
+        if not readme.exists():
+            readme.write_text(
+                "# 触发测试\n\n"
+                "1. 把 `negative` 补成近邻负例：兄弟工作流、具体子技能、用户会说的相似任务。\n"
+                "2. 每条在新会话只给 description 和 SKILL.md，跑 3 次；记录是否触发、是否走对入口。\n"
+                "3. 正例命中低于 80% 或负例误触发高于 20% 时，先改 description，不改正文堆规则。\n"
+                "4. 用 `wf.py check --strict` 确认描述变化后测试没有过期。\n",
+                encoding="utf-8",
+            )
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"{payload['workflow']} 触发测试模板")
+        print(f"正例：{len(positives)} 条；负例先留空，按 negative_hints 补 8–10 条。")
+        for phrase in positives:
+            print(f"  + {phrase}")
+        if negative_hints:
+            print("近邻候选：" + "、".join(item["name"] for item in negative_hints[:8]))
+        if args.write:
+            print(f"已写入 {target}；下一步补 negative，跑 3 次并记录命中率。")
+        else:
+            print("只预览；加 --write 生成 evals/trigger-queries.json。")
+    return 0
+
+
 def cmd_route(args) -> int:
     block = render_router()
     if args.json:
@@ -2949,6 +3196,7 @@ def cmd_check(args) -> int:
                 blocking += source_gaps
         notes.extend(check_sops(wf_dir))
         notes.extend(check_growth(wf_dir))
+        notes.extend(trigger_eval_notes(wf_dir))
         reports.append((data["workflow"], notes))
     if args.json:
         print(json.dumps({"reports": [{"workflow": n, "notes": x} for n, x in reports], "blocking": blocking}, ensure_ascii=False, indent=2))
@@ -3871,6 +4119,20 @@ def build_parser() -> argparse.ArgumentParser:
     route = sub.add_parser("route", help="生成或更新全局 AGENTS.md 的技能路由段")
     route.add_argument("--write", help="写入指定的 AGENTS.md;省略则只打印")
     route.set_defaults(func=cmd_route)
+
+
+    overlap = sub.add_parser("overlap", help="检查工作流描述的触发词重叠")
+    overlap.add_argument("workflow", nargs="?")
+    overlap.add_argument("--limit", type=int, default=5)
+    overlap.add_argument("--min-score", type=float, default=0.12)
+    overlap.set_defaults(func=cmd_overlap)
+
+    trigger = sub.add_parser("trigger", help="为工作流生成触发测试模板")
+    trigger.add_argument("workflow")
+    trigger.add_argument("--write", action="store_true")
+    trigger.add_argument("--force", action="store_true")
+    trigger.add_argument("--runs", type=int, default=3)
+    trigger.set_defaults(func=cmd_trigger)
 
     show = sub.add_parser("show", help="列出工作流的依赖与解析后的路径")
     show.add_argument("workflow")

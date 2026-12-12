@@ -731,5 +731,76 @@ class SopFolderTest(unittest.TestCase):
         notes = wf.check_sops(self.root)
         self.assertFalse(any("sops/live/" in note for note in notes))
 
+
+class TriggerOverlapTest(unittest.TestCase):
+    def test_semantic_tokens_keep_cjk_bigrams_and_ascii(self):
+        tokens = wf.semantic_tokens("做 Hana 扩展应用开发，不用于改文案")
+        self.assertIn("hana", tokens)
+        self.assertIn("扩展", tokens)
+        self.assertIn("应用", tokens)
+        self.assertNotIn("工作流", tokens)
+
+    def test_trigger_scope_ignores_negative_boundary(self):
+        self.assertEqual(wf.trigger_scope_text("做 A。不用于做 B。"), "做 A")
+
+    def test_overlap_rows_ranks_shared_tokens(self):
+        profiles = [
+            {"name": "wf-a", "title": "A", "tokens": {"hana", "扩展", "应用"}},
+            {"name": "wf-b", "title": "B", "tokens": {"hana", "扩展", "卡片"}},
+            {"name": "wf-c", "title": "C", "tokens": {"pdf"}},
+        ]
+        rows = wf.overlap_rows(profiles, limit=2)
+        self.assertEqual(rows[0]["rivals"][0]["name"], "wf-b")
+        self.assertIn("hana", rows[0]["rivals"][0]["shared"])
+
+    def test_trigger_phrases_stop_at_negative_boundary(self):
+        phrases = wf.trigger_phrases(
+            "做 Hana 扩展时先走这条。触发场景：做个 Hana 扩展、加个卡片。不用于只改文案。"
+        )
+        self.assertIn("做个 Hana 扩展", phrases)
+        self.assertIn("加个卡片", phrases)
+        self.assertFalse(any("只改文案" in item for item in phrases))
+
+    def test_trigger_digest_is_stable(self):
+        self.assertEqual(wf.trigger_digest("abc"), wf.trigger_digest("abc"))
+        self.assertNotEqual(wf.trigger_digest("abc"), wf.trigger_digest("abcd"))
+
+
+class TriggerEvalTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "SKILL.md").write_text(
+            '---\nname: wf-demo\ndescription: "做个演示。触发场景：做演示。不用于写代码。"\n---\n',
+            encoding="utf-8",
+        )
+        self.evals = self.root / "evals"
+        self.evals.mkdir()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write_eval(self, description_digest: str, positive=None, negative=None):
+        payload = {
+            "description_digest": description_digest,
+            "positive": positive if positive is not None else ["做演示"],
+            "negative": negative if negative is not None else ["写代码"],
+        }
+        (self.evals / "trigger-queries.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+        )
+
+    def test_stale_description_is_flagged(self):
+        self.write_eval("sha256:old")
+        notes = wf.trigger_eval_notes(self.root)
+        self.assertTrue(any("早于当前 description" in note for note in notes))
+
+    def test_missing_negative_is_flagged(self):
+        description = "做个演示。触发场景：做演示。不用于写代码。"
+        self.write_eval(wf.trigger_digest(description), negative=[])
+        notes = wf.trigger_eval_notes(self.root)
+        self.assertTrue(any("negative" in note for note in notes))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
