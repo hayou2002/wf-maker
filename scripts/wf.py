@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """wf.py - 工作流 Skill 的脚手架与维护工具。
 
-只使用 Python 3 标准库，不联网。所有技能路径在运行时探测，
+使用 Python 3 标准库，维护查新可联网并复用 gh。所有技能路径在运行时探测，
 文件里不写入具体的用户目录。
 """
 
@@ -458,8 +458,10 @@ def record_of(record: dict) -> dict[str, str]:
     return payload
 
 
-def refresh_env(wf_dir: Path, quiet: bool = False) -> dict:
-    data = load_sources(wf_dir)
+def refresh_env(wf_dir: Path, quiet: bool = False, data=None) -> dict:
+    data = load_sources(wf_dir) if data is None else data
+    # 先定下 updated，再渲染，保证清单里的日期与 sources.json 一致。
+    data["updated"] = today()
     text, plan = render_env(wf_dir, data)
     target = wf_dir / "references" / "environment.md"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -780,6 +782,14 @@ def github_headers() -> dict[str, str]:
 
 
 def github_json(url: str, timeout: int = 6):
+    if url.startswith("https://api.github.com/repos/") and shutil.which("gh"):
+        try:
+            result = subprocess.run(["gh", "api", "--hostname", "github.com", url.split(".com/", 1)[1]],
+                                    capture_output=True, timeout=timeout, env={**os.environ, "GH_PROMPT_DISABLED": "1"})
+            if not result.returncode:
+                return json.loads(result.stdout)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
     try:
         request = urllib.request.Request(url, headers=github_headers())
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -1503,9 +1513,155 @@ def install_missing_dependencies(rows: list[dict], yes: bool, upgrade: bool = Fa
     return fixed
 
 
+def oil_versions(timeout):
+    try:
+        with urllib.request.urlopen("https://ui.oiloil.org/api/store/versions", timeout=timeout) as response:
+            payload = json.load(response)
+        skills = payload.get("skills") if isinstance(payload, dict) else None
+        return skills if isinstance(skills, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def update_due(obs, key, installed, days=7):
+    if not key:
+        return bool(obs.get("origin") or installed and installed != obs.get("installed"))
+    if obs.get("origin") != list(key):
+        return True
+    if obs.get("failed_at"):
+        return obs["failed_at"] != today()
+    if not obs.get("upstream") or (installed and installed != obs.get("installed")):
+        return True
+    try:
+        age = (date.fromisoformat(today()) - date.fromisoformat(obs["checked_at"])).days
+    except (KeyError, TypeError, ValueError):
+        return True
+    return not 0 <= age < days
+
+
+def refresh_versions(wf_dir, data, args, *, auto=False):
+    """只记录观察结果。仓库提交、安装基线、最低版本和命令不随查询改写。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from copy import deepcopy
+    original = deepcopy(data)
+    timeout = max(1, min(args.timeout, 20))
+    entries = [(e, False) for e in data.get("sources", [])] + [(e, True) for e in data.get("system") or []]
+    def origin(e, system):
+        src = e if system else e.get("source", {})
+        if src.get("private") or e.get("private"):
+            return None
+        url = str(src.get("url") or "").rstrip("/")
+        repo = src.get("repo") or github_repo_from_url(url)
+        if repo and re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+            return ("release" if system else "commit", repo, src.get("subpath") or "")
+        if not system and url == "https://ui.oiloil.org":
+            return ("oil", "", "")
+        return None
+
+    def query(key):
+        kind, repo, subpath = key
+        if kind == "oil":
+            return oil_versions(timeout)
+        if kind == "release":
+            payload = github_json(f"https://api.github.com/repos/{repo}/releases/latest", timeout)
+            return payload.get("tag_name") if isinstance(payload, dict) else None
+        result = github_latest_commit(repo, subpath, timeout)
+        if not result and not subpath:
+            result = github_json(f"https://api.github.com/repos/{repo}/commits/HEAD", timeout)
+        return result.get("sha") if isinstance(result, dict) else None
+
+    keys = [origin(e, system) for e, system in entries]
+    local = ["" if system else skill_dependency_row(wf_dir, e, {}, offline=True)["installed_version"]
+             for e, system in entries]
+    due = [not auto or update_due(e.get("observed", {}), k, v)
+           for (e, _), k, v in zip(entries, keys, local)]
+    unique = list(dict.fromkeys(k for k, needed in zip(keys, due) if k and needed))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = dict(zip(unique, pool.map(query, unique)))
+    rows = []
+    for (entry, system), key, installed, needed in zip(entries, keys, local, due):
+        if not needed:
+            continue
+        name = entry["name"]
+        src = entry if system else entry["source"]
+        if system:
+            # 不运行清单中任意的 check/latest 脚本。
+            cmd = str(entry.get("check") or "").strip()
+            installed = ""
+            if not args.no_run and re.fullmatch(r"(?:python3?|node|git|go|java|rustc|cargo|ffmpeg) (?:--version|-version|version)", cmd):
+                try:
+                    proc = subprocess.run(cmd.split(), capture_output=True, text=True, errors="replace", timeout=timeout)
+                    if proc.returncode == 0:
+                        installed = extract_version(proc.stdout + proc.stderr)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        value = results.get(key)
+        if key and key[0] == "oil":
+            record = value.get(name)
+            value = record.get("latest") if isinstance(record, dict) else None
+        pattern = r"[0-9a-f]{40}" if key and key[0] == "commit" else r"[A-Za-z0-9_.+-]{1,80}"
+        latest = value if isinstance(value, str) and re.fullmatch(pattern, value) else ""
+        prior = entry.get("observed", {})
+        identity = list(key) if key else []
+        observation = dict(prior) if prior.get("origin") == identity else {}
+        if installed:
+            observation.update(installed=installed, installed_at=today())
+        if latest:
+            observation.update(upstream=latest, checked_at=today())
+            observation.pop("failed_at", None)
+        elif key:
+            observation["failed_at"] = today()
+        if observation:
+            entry["observed"] = dict(observation, origin=identity)
+        else:
+            entry.pop("observed", None)
+        rows.append(dict(name=name, registered=src.get("version") or src.get("commit") or "", installed=installed,
+                         upstream=latest, status="ok" if latest else "failed" if key else "unavailable"))
+    changed = data != original
+    if args.write:
+        if load_sources(wf_dir) != original:
+            raise SystemExit("查询期间登记已变更，未覆盖。请重新运行。")
+        if changed or environment_sync_notes(wf_dir, data)[1]:
+            refresh_env(wf_dir, quiet=True, data=data)
+    if auto:
+        failures = [r["name"] for r in rows if r["status"] == "failed"]
+        if failures:
+            print("上游查询失败，保留历史记录：" + ", ".join(failures), file=sys.stderr)
+        return 0
+    if args.json:
+        print(json.dumps(dict(write=args.write, changed=changed, rows=rows), ensure_ascii=False, indent=2))
+    else:
+        print("已同步登记与环境清单" if args.write else "只预览，追加 --write 写入")
+        for row in rows:
+            latest = row["upstream"] or ("查询失败" if row["status"] == "failed" else "无可查来源")
+            print(f"{row['name']}  登记 {row['registered'][:12] or '—'}  本机 {row['installed'] or '—'}  上游 {latest[:12]}")
+    return int(any(r["status"] == "failed" for r in rows))
+
+
+def version_cell(entry, registered, installed=""):
+    obs = entry.get("observed", {})
+    parts = [str(registered or "—")]
+    if installed and installed != registered:
+        parts.append(f"本机 {installed}")
+    elif not installed and obs.get("installed"):
+        parts.append(f"上次本机 {obs['installed']} ({obs['installed_at']})")
+    if obs.get("upstream"):
+        value = obs["upstream"]
+        parts.append(f"上游 {value[:12] if len(value) == 40 else value} ({obs['checked_at']})")
+    if obs.get("failed_at"):
+        parts.append(f"查询失败 ({obs['failed_at']})")
+    return " / ".join(parts)
+
+
 def cmd_deps(args) -> int:
     wf_dir = need_wf(args.workflow)
     data = load_sources(wf_dir)
+    if getattr(args, "refresh", False):
+        if args.offline or args.fix or args.upgrade or args.bootstrap or args.emit or args.need:
+            raise SystemExit("--refresh 请单独使用，可配合 --write、--timeout、--no-run、--json。")
+        return refresh_versions(wf_dir, data, args)
+    if getattr(args, "write", False):
+        raise SystemExit("deps --write 需配合 --refresh。")
     if args.emit:
         target = emit_portable_checker(wf_dir, data)
         refresh_env(wf_dir, quiet=True)
@@ -1725,7 +1881,7 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
         source = entry.get("source", {})
         root = roots.get(source.get("root") or "")
         version = skill_version(root / source["rel"]) if root and source.get("rel") else ""
-        version = version or str(source.get("version") or "")
+        version = version_cell(entry, source.get("version") or str(source.get("commit") or "")[:12], version)
         label = source_label(entry)
         lines.append(
             "| {name} | {version} | {relation} | {source} | {install} | {uses} |".format(
@@ -1763,7 +1919,7 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
             purpose = str(item.get("purpose", "")).strip()
             install = str(item.get("install", "")).strip()
             check = str(item.get("check", "")).strip()
-            version = str(item.get("version", "")).strip() or "—"
+            version = version_cell(item, item.get("version"))
             source = str(item.get("url") or item.get("repo") or "").strip() or "⚠ 未登记来源"
             detail = "；".join(
                 part
@@ -3070,6 +3226,136 @@ def check_sources(data: dict) -> tuple[list[str], int]:
     return notes, blocking
 
 
+def environment_sync_notes(
+    wf_dir: Path, data: dict | None = None
+) -> tuple[list[str], int]:
+    """核对派生环境清单与登记/已装版本是否一致；只读，不改任何登记摘要。"""
+    data = load_sources(wf_dir) if data is None else data
+    target = wf_dir / "references" / "environment.md"
+    name = data.get("workflow") or wf_dir.name
+    if not target.is_file():
+        return [f"[同步] 缺 references/environment.md；跑 `wf.py env {name}` 生成。"], 1
+    actual = read_text(target) or ""
+    probe = dict(data)
+    if not probe.get("updated"):
+        match = re.search(r"(?m)^更新时间：(\d{4}-\d{2}-\d{2})$", actual)
+        if match:
+            probe["updated"] = match.group(1)
+    rendered, _ = render_env(wf_dir, probe)
+    notes: list[str] = []
+    blocking = 0
+    if actual != rendered:
+        notes.append(
+            f"[同步] references/environment.md 与当前登记/已装版本不一致；跑 `wf.py env {name}` 重新生成，不要手改。"
+        )
+        blocking += 1
+    expected = str(data.get("env_digest") or "").strip()
+    if expected and expected != hashlib.sha256(actual.encode("utf-8")).hexdigest():
+        notes.append(
+            "[同步] environment.md 与 sources.json 的 env_digest 不符；跑 `wf.py env` 重新生成并核对，不自动改登记摘要。"
+        )
+        blocking += 1
+    return notes, blocking
+
+
+def dependency_sync_audit(
+    wf_dir: Path, data: dict | None = None
+) -> tuple[list[str], int]:
+    """严格核对依赖登记、证据、已装文件、内置副本与派生环境清单是否同步。
+
+    只读检查：不改 sources.json、不重算也不信任当前文件摘要。旧版缺字段的
+    记录会报缺证据，但不会让加载或默认 check 崩溃。
+    """
+    data = load_sources(wf_dir) if data is None else data
+    notes: list[str] = []
+    blocking = 0
+
+    def flag(note: str, block: bool = True) -> None:
+        nonlocal blocking
+        notes.append(note)
+        if block:
+            blocking += 1
+
+    for entry in data.get("sources", []) or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        name = str(entry.get("name") or "")
+        mode = str(entry.get("mode") or "")
+        source = entry.get("source", {}) or {}
+        bundle = entry.get("bundle", {}) or {}
+        vendor = entry.get("vendor", {}) or {}
+        bundled = mode == "bundle" or bool(vendor)
+        gap = source_gap(entry)
+        if gap:
+            flag(f"[同步] 来源缺失：{gap}")
+        commit = str(source.get("commit") or "").strip()
+        version = str(source.get("version") or "").strip()
+        if source.get("repo") and not commit and not version:
+            flag(f"[同步] {name}：有 GitHub 仓库但缺 commit / version 证据，无法锁定上游。")
+        problem = entry_bundle_problem(entry)
+        if problem:
+            flag(f"[同步] {problem}")
+        digest = str(entry.get("digest") or "").strip()
+        files = entry.get("files")
+        if digest and isinstance(files, dict) and files and digest_of(files) != digest:
+            flag(
+                f"[同步] {name}：登记的 files 与 digest 不一致；疑似手改或摘要过时，人工核对后重新 link。"
+            )
+        if bundled:
+            rel = str(bundle.get("dir") or vendor.get("dir") or "").strip()
+            path = wf_dir / rel if rel else None
+            if path is None or not path.is_dir():
+                flag(f"[同步] {name}：内置副本目录丢失（{rel or '未登记目录'}）。")
+                continue
+            expected = str(bundle.get("digest") or "").strip()
+            if not expected and mode != "bundle":
+                expected = digest
+            if not expected:
+                flag(f"[同步] {name}：内置登记缺 bundle.digest，无法确认副本未被改动。")
+            else:
+                actual, _ = skill_digest(path)
+                if actual != expected:
+                    flag(
+                        f"[同步] {name}：内置副本文件与登记摘要不一致；核对后重新 bundle，不能自动信任当前内容。"
+                    )
+            continue
+        if mode == "inline" or source.get("kind") == "plugin":
+            continue
+        path = resolve_entry(entry)
+        installed = bool(path and path.is_dir())
+        installed_version = skill_version(path) if installed else ""
+        if version and installed_version and not version_matches(version, installed_version):
+            flag(f"[同步] {name}：登记版本 {version} 与已装版本 {installed_version} 不符。")
+        if not installed:
+            if not gap:
+                flag(f"[同步提示] {name}：本机未安装，未核对已装文件；安装后跑 deps 核对。", block=False)
+            continue
+        if not digest:
+            flag(f"[同步] {name}：缺摘要证据（digest），无法发现已装文件漂移；维护时重新 link 补齐。")
+            continue
+        current, files_now = skill_digest(path)
+        if current != digest:
+            changed, removed, added = diff_files(entry.get("files") or {}, files_now)
+            detail = describe_diff(changed, removed, added)
+            flag(
+                f"[同步] {name}：已装文件已漂移，与登记摘要不一致（{detail}）；读变更后重新 link，不能自动信任新摘要。"
+            )
+    for item in data.get("system") or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        name = str(item.get("name"))
+        if not item.get("install") and not item.get("url") and not item.get("repo"):
+            flag(f"[同步] 系统依赖 {name}：缺安装方式或来源网址，其他人无法复现。")
+        if not str(item.get("check") or "").strip():
+            flag(f"[同步] 系统依赖 {name}：缺检查命令，无法验证是否装好。")
+        if not str(item.get("version") or "").strip():
+            flag(f"[同步] 系统依赖 {name}：缺版本（version），无法判断是否过旧。")
+    env_notes, env_blocking = environment_sync_notes(wf_dir, data)
+    notes.extend(env_notes)
+    blocking += env_blocking
+    return notes, blocking
+
+
 def check_growth(wf_dir: Path) -> list[str]:
     """按体量预算报出膨胀点，只提示，不阻断。"""
     notes: list[str] = []
@@ -3140,7 +3426,7 @@ def cmd_check(args) -> int:
     for wf_dir in targets:
         data = load_sources(wf_dir)
         notes: list[str] = []
-        for entry in data["sources"]:
+        for entry in ([] if getattr(args, "sync", False) else data["sources"]):
             name = entry.get("name", "")
             problem = entry_bundle_problem(entry)
             if problem:
@@ -3214,10 +3500,15 @@ def cmd_check(args) -> int:
         notes.extend(constraint_notes)
         blocking += constraint_blocking
         if args.portable or args.sources:
-            source_notes, source_gaps = check_sources(data)
-            notes.extend(source_notes)
-            if args.portable:
-                blocking += source_gaps
+            if not getattr(args, "sync", False):
+                source_notes, source_gaps = check_sources(data)
+                notes.extend(source_notes)
+                if args.portable:
+                    blocking += source_gaps
+        if getattr(args, "sync", False):
+            sync_notes, sync_blocking = dependency_sync_audit(wf_dir, data)
+            notes.extend(sync_notes)
+            blocking += sync_blocking
         notes.extend(check_sops(wf_dir))
         notes.extend(check_growth(wf_dir))
         notes.extend(trigger_eval_notes(wf_dir))
@@ -3517,7 +3808,7 @@ def stamp_workflow(wf_dir: Path, note: str = "", force: bool = False) -> dict:
                 "reason": f"审阅盖章：{' '.join(note.split())}",
             }
         )
-    write_sources(wf_dir, data)
+    refresh_env(wf_dir, quiet=True, data=data)
     return {
         "stamped": True,
         "blocking": blocking,
@@ -3879,6 +4170,32 @@ def append_history(skill_dir: Path, version: str, reason: str) -> Path | None:
 
 def cmd_bump(args) -> int:
     skill_dir = resolve_target(args.target)
+    workflow_env = (skill_dir / "sources.json").is_file()
+    if args.write and workflow_env:
+        data = load_sources(skill_dir)
+        notes, blocking = environment_sync_notes(skill_dir, data)
+        # 已生成的文件未被手改时，允许自动刷新过期的派生内容。
+        actual = read_text(skill_dir / "references" / "environment.md")
+        if blocking and actual and data.get("env_digest") == hashlib.sha256(actual.encode()).hexdigest():
+            refresh_env(skill_dir, quiet=True, data=data)
+            blocking = 0
+        if blocking:
+            if args.json:
+                print(json.dumps({
+                    "target": str(skill_dir),
+                    "written": False,
+                    "blocking": blocking,
+                    "notes": notes,
+                }, ensure_ascii=False, indent=2))
+            else:
+                print(f"bump 未写入：{skill_dir.name} 的环境清单与登记不同步。")
+                for note in notes:
+                    print(f"  {note}")
+                print("先跑 `wf.py env <目标>` 重新生成，再 bump；不会自动改登记摘要。")
+            return 1
+        if not getattr(args, "offline", False):
+            refresh_versions(skill_dir, load_sources(skill_dir),
+                             argparse.Namespace(write=True, timeout=8, no_run=False), auto=True)
     level = policy_bump_level(skill_version(skill_dir), args.level)
     if level != args.level and not args.json:
         print(f"补丁号满 100，自动进位：{args.level} → {level}")
@@ -3893,6 +4210,14 @@ def cmd_bump(args) -> int:
                 print("没有 sources.json，原因请写进 commit message 或维护记录。")
             else:
                 print(f"已记入 {path} 的 history")
+    if code == 0 and args.write and workflow_env:
+        notes, blocking = environment_sync_notes(skill_dir)
+        if blocking:
+            if not args.json:
+                print("bump 已写入，但环境清单随后与登记不一致；请跑 `wf.py env <目标>`：")
+                for note in notes:
+                    print(f"  {note}")
+            return 1
     return code
 
 
@@ -4138,6 +4463,8 @@ def build_parser() -> argparse.ArgumentParser:
     deps.add_argument("--timeout", type=int, default=15, help="单条检查命令超时秒数")
     deps.add_argument("--emit", action="store_true", help="生成可随工作流分发的 scripts/check_deps.py")
     deps.add_argument("--json", action="store_true")
+    deps.add_argument("--refresh", action="store_true", help="查询本机与上游版本，默认预览")
+    deps.add_argument("--write", action="store_true", help="登记查询结果并刷新清单，不安装或改变基线")
     deps.set_defaults(func=cmd_deps)
 
     route = sub.add_parser("route", help="生成或更新全局 AGENTS.md 的技能路由段")
@@ -4185,6 +4512,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--sources",
         action="store_true",
         help="显示依赖来源缺失，但不阻断",
+    )
+    check.add_argument(
+        "--sync",
+        action="store_true",
+        help="严格核对依赖证据、已装文件、内置副本与环境清单同步（只读）",
     )
     check.set_defaults(func=cmd_check)
 
@@ -4241,6 +4573,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bump.add_argument("--write", action="store_true", help="写入 SKILL.md")
     bump.add_argument("--reason", help="这次改了什么；--write 时追加到 sources.json 的 history")
+    bump.add_argument("--offline", action="store_true", help="升版时跳过上游自动查新")
     bump.set_defaults(func=cmd_bump)
 
     return parser

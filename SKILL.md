@@ -3,7 +3,7 @@ name: wf-maker
 description: "创建、审计、翻新或退役 wf- 工作流时先走这条：先把真实任务跑通，再提炼工作流 Skill，登记依赖、查触发碰撞、留证据、管版本与回滚。用户说「做成工作流」「整理成一套流程」「更新/检查某个工作流」「工作流体检/清理」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流业务；单个 Skill 建设交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.8"
+  version: "0.0.9"
 ---
 
 # wf-maker
@@ -85,6 +85,7 @@ py -3 scripts/wf.py overlap wf-xxx
 - **改内容**：先按 [evaluation.md](references/evaluation.md) 评质量与重叠，再决定安装 / 提炼 / 取样 / 仅链接。
 - **改流程**：Git 或 `snapshot` → 改 → `bump` → `check` → `validate`；阶段变化同步阶段表、playbook、habits、aftercare、README。
 - **漂移**：`check` 只报告；读变更后问用户哪几条要改，不自动同步。
+- **同步**：升版时自动查新增、换源、本机版本变化或满 7 天的依赖。主动查新用 `deps <工作流> --refresh --write`，收口用 `check <工作流> --sync`。仅查询不改安装基线。
 - **治理**：每月 `audit`；季度或每 10 次深审；90 天未审提示；`stamp` 前按 [usability.md](references/usability.md) 做对应档位试用。
 - **脚本过时、隐藏 / 删除 / 回滚、来源与体量**：见 [maintenance.md](references/maintenance.md)。
 

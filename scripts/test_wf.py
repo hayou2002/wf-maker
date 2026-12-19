@@ -802,5 +802,376 @@ class TriggerEvalTest(unittest.TestCase):
         self.assertTrue(any("negative" in note for note in notes))
 
 
+class DependencySyncAuditTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.wf_dir = self.root / "wf-demo"
+        (self.wf_dir / "references").mkdir(parents=True)
+        (self.wf_dir / "SKILL.md").write_text(
+            '---\nname: wf-demo\nmetadata:\n  version: "0.1.0"\n---\n\n# Demo\n',
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write_sources(self, sources=None, system=None) -> dict:
+        payload = {
+            "workflow": "wf-demo",
+            "title": "Demo",
+            "status": "active",
+            "updated": "2026-12-19",
+            "sources": list(sources or []),
+        }
+        if system is not None:
+            payload["system"] = system
+        (self.wf_dir / "sources.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        return payload
+
+    def sync_env(self) -> None:
+        wf.refresh_env(self.wf_dir, quiet=True)
+
+    def make_skill(self, version="1.0.0", body="原始内容") -> Path:
+        path = self.root / "skills" / "dep-audit-sample"
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "SKILL.md").write_text(
+            f'---\nname: dep-audit-sample\nmetadata:\n  version: "{version}"\n---\n\n{body}\n',
+            encoding="utf-8",
+        )
+        (path / "notes.md").write_text(f"notes {body}\n", encoding="utf-8")
+        return path
+
+    def reference_entry(self, skill: Path, version="1.0.0", **overrides) -> dict:
+        digest, files = wf.skill_digest(skill)
+        entry = {
+            "name": "dep-audit-sample",
+            "mode": "reference",
+            "source": {
+                "kind": "github",
+                "repo": "owner/repo",
+                "subpath": "skills/dep-audit-sample",
+                "commit": "a" * 40,
+                "version": version,
+                "root": "shared",
+                "rel": "dep-audit-sample",
+            },
+            "recorded": "2026-12-19",
+            "uses": "审计测试",
+            "digest": digest,
+            "files": files,
+        }
+        entry.update(overrides)
+        return entry
+
+    def audit(self, skill: Path | None):
+        if skill is None:
+            return wf.dependency_sync_audit(self.wf_dir)
+        with mock.patch.object(wf, "resolve_entry", return_value=skill):
+            return wf.dependency_sync_audit(self.wf_dir)
+
+    def test_clean_reference_passes(self):
+        skill = self.make_skill()
+        self.write_sources([self.reference_entry(skill)])
+        self.sync_env()
+        notes, blocking = self.audit(skill)
+        self.assertEqual(notes, [])
+        self.assertEqual(blocking, 0)
+
+    def test_source_missing_blocks(self):
+        skill = self.make_skill()
+        entry = self.reference_entry(
+            skill, source={"kind": "local", "root": "shared", "rel": "dep-audit-sample"}
+        )
+        self.write_sources([entry])
+        self.sync_env()
+        notes, blocking = self.audit(skill)
+        self.assertTrue(any("来源缺失" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+
+    def test_repo_without_commit_or_version_blocks(self):
+        skill = self.make_skill()
+        entry = self.reference_entry(skill)
+        entry["source"].pop("commit")
+        entry["source"].pop("version")
+        self.write_sources([entry])
+        self.sync_env()
+        notes, blocking = self.audit(skill)
+        self.assertTrue(any("commit / version" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+
+    def test_version_mismatch_blocks(self):
+        skill = self.make_skill(version="2.0.0")
+        entry = self.reference_entry(skill, version="1.0.0")
+        self.write_sources([entry])
+        self.sync_env()
+        notes, blocking = self.audit(skill)
+        self.assertTrue(any("登记版本 1.0.0 与已装版本 2.0.0 不符" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+
+    def test_recorded_files_digest_contradiction_not_mutated(self):
+        skill = self.make_skill()
+        entry = self.reference_entry(skill)
+        entry["files"]["SKILL.md"] = "sha256:" + "0" * 64
+        self.write_sources([entry])
+        self.sync_env()
+        before = (self.wf_dir / "sources.json").read_bytes()
+        notes, blocking = self.audit(skill)
+        self.assertTrue(any("files 与 digest 不一致" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+        self.assertEqual((self.wf_dir / "sources.json").read_bytes(), before)
+
+    def test_installed_drift_blocks_without_trusting_new_digest(self):
+        skill = self.make_skill()
+        entry = self.reference_entry(skill)
+        self.write_sources([entry])
+        self.sync_env()
+        original_digest = entry["digest"]
+        (skill / "notes.md").write_text("被改过\n", encoding="utf-8")
+        before = (self.wf_dir / "sources.json").read_bytes()
+        notes, blocking = self.audit(skill)
+        self.assertTrue(any("已装文件已漂移" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+        self.assertEqual((self.wf_dir / "sources.json").read_bytes(), before)
+        data = json.loads((self.wf_dir / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["sources"][0]["digest"], original_digest)
+        notes_again, _ = self.audit(skill)
+        self.assertTrue(any("已装文件已漂移" in note for note in notes_again))
+
+    def test_environment_mismatch_and_env_digest_are_flagged(self):
+        skill = self.make_skill()
+        self.write_sources([self.reference_entry(skill)])
+        self.sync_env()
+        env_path = self.wf_dir / "references" / "environment.md"
+        env_path.write_text(env_path.read_text(encoding="utf-8") + "\n手改\n", encoding="utf-8")
+        notes, blocking = self.audit(skill)
+        self.assertTrue(any("environment.md 与当前登记" in note for note in notes))
+        self.assertTrue(any("env_digest 不符" in note for note in notes))
+        self.assertGreaterEqual(blocking, 2)
+
+    def test_registration_change_without_env_refresh_is_flagged(self):
+        skill = self.make_skill()
+        self.write_sources([self.reference_entry(skill)])
+        self.sync_env()
+        data = json.loads((self.wf_dir / "sources.json").read_text(encoding="utf-8"))
+        data["sources"][0]["uses"] = "换了用途但没刷新清单"
+        (self.wf_dir / "sources.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        notes, blocking = self.audit(skill)
+        self.assertTrue(any("environment.md 与当前登记" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+
+    def test_legacy_sources_without_env_digest_still_sync(self):
+        skill = self.make_skill()
+        entry = self.reference_entry(skill)
+        self.write_sources([entry])
+        self.sync_env()
+        data = json.loads((self.wf_dir / "sources.json").read_text(encoding="utf-8"))
+        data.pop("env_digest", None)
+        (self.wf_dir / "sources.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        notes, blocking = self.audit(skill)
+        self.assertEqual((notes, blocking), ([], 0))
+
+    def test_legacy_entry_without_digest_is_reported(self):
+        skill = self.make_skill()
+        entry = self.reference_entry(skill)
+        entry.pop("digest")
+        entry.pop("files")
+        self.write_sources([entry])
+        self.sync_env()
+        notes, blocking = self.audit(skill)
+        self.assertTrue(any("缺摘要证据" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+
+    def test_system_dependency_evidence(self):
+        self.write_sources([], system=[{"name": "LibreOffice"}])
+        self.sync_env()
+        notes, blocking = self.audit(None)
+        self.assertTrue(any("缺安装方式或来源网址" in note for note in notes))
+        self.assertTrue(any("缺检查命令" in note for note in notes))
+        self.assertTrue(any("缺版本（version）" in note for note in notes))
+        self.assertGreaterEqual(blocking, 3)
+
+    def test_bundle_distinguished_from_reference(self):
+        vendor = self.wf_dir / "vendor" / "dep-bundle"
+        vendor.mkdir(parents=True)
+        (vendor / "ENTRY.md").write_text("# bundled\n", encoding="utf-8")
+        bundle_digest, _ = wf.skill_digest(vendor)
+        entry = {
+            "name": "dep-bundle",
+            "mode": "bundle",
+            "source": {"kind": "local"},
+            "recorded": "2026-12-19",
+            "uses": "内置测试",
+            "digest": "sha256:" + "1" * 64,
+            "bundle": {
+                "dir": "vendor/dep-bundle",
+                "entry": "ENTRY.md",
+                "digest": bundle_digest,
+            },
+        }
+        self.write_sources([entry])
+        self.sync_env()
+        notes, blocking = self.audit(None)
+        self.assertEqual((notes, blocking), ([], 0))
+        (vendor / "ENTRY.md").write_text("# changed\n", encoding="utf-8")
+        notes, blocking = self.audit(None)
+        self.assertTrue(any("内置副本文件与登记摘要不一致" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+
+    def test_bundle_missing_dir_and_github_snapshot_rule(self):
+        entry = {
+            "name": "dep-bundle",
+            "mode": "bundle",
+            "source": {"kind": "github", "repo": "owner/repo", "commit": "b" * 40},
+            "recorded": "2026-12-19",
+            "uses": "内置来源",
+            "digest": "sha256:" + "1" * 64,
+            "bundle": {"dir": "vendor/dep-bundle", "entry": "ENTRY.md", "digest": "sha256:" + "2" * 64},
+        }
+        self.write_sources([entry])
+        self.sync_env()
+        notes, blocking = self.audit(None)
+        self.assertTrue(any("内置副本目录丢失" in note for note in notes))
+        self.assertTrue(any("却内置" in note for note in notes))
+        self.assertFalse(any("来源缺失" in note for note in notes))
+        self.assertGreaterEqual(blocking, 1)
+
+    def bump_args(self, target: Path):
+        return argparse.Namespace(target=str(target), level="patch", write=True, reason="测试", json=False)
+
+    def test_bump_refuses_when_environment_stale(self):
+        skill = self.make_skill()
+        self.write_sources([self.reference_entry(skill)])
+        self.sync_env()
+        env_path = self.wf_dir / "references" / "environment.md"
+        env_path.write_text(env_path.read_text(encoding="utf-8") + "\n手改\n", encoding="utf-8")
+        output = io.StringIO()
+        with mock.patch.object(wf, "run_creator_script") as creator:
+            with contextlib.redirect_stdout(output):
+                code = wf.cmd_bump(self.bump_args(self.wf_dir))
+        self.assertEqual(code, 1)
+        creator.assert_not_called()
+        self.assertIn("bump 未写入", output.getvalue())
+        self.assertIn("0.1.0", (self.wf_dir / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_bump_without_sources_runs_as_before(self):
+        plain = self.root / "plain-skill"
+        plain.mkdir()
+        (plain / "SKILL.md").write_text(
+            '---\nname: plain-skill\nmetadata:\n  version: "0.1.0"\n---\n', encoding="utf-8"
+        )
+        with mock.patch.object(wf, "run_creator_script", return_value=0) as creator:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = wf.cmd_bump(self.bump_args(plain))
+        self.assertEqual(code, 0)
+        creator.assert_called_once()
+
+    def test_bump_synced_workflow_keeps_digest_untouched(self):
+        skill = self.make_skill()
+        entry = self.reference_entry(skill)
+        self.write_sources([entry])
+        self.sync_env()
+        original_digest = entry["digest"]
+        with mock.patch.object(wf, "github_latest_commit", return_value={"sha": "b" * 40}), mock.patch.object(wf, "run_creator_script", return_value=0):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = wf.cmd_bump(self.bump_args(self.wf_dir))
+        self.assertEqual(code, 0)
+        data = json.loads((self.wf_dir / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["sources"][0]["digest"], original_digest)
+        self.assertEqual(data["history"][-1]["reason"], "测试")
+        with mock.patch.object(wf, "resolve_entry", return_value=skill):
+            self.assertEqual(wf.dependency_sync_audit(self.wf_dir), ([], 0))
+
+    def test_check_sync_flag_reuses_check_and_default_stays_compatible(self):
+        skill = self.make_skill()
+        self.write_sources([self.reference_entry(skill)])
+        self.sync_env()
+
+        def check(sync: bool):
+            args = argparse.Namespace(
+                workflow=str(self.wf_dir),
+                agent="codex",
+                strict=False,
+                portable=False,
+                sources=False,
+                sync=sync,
+                json=False,
+            )
+            output = io.StringIO()
+            with mock.patch.object(wf, "resolve_entry", return_value=skill):
+                with contextlib.redirect_stdout(output):
+                    code = wf.cmd_check(args)
+            return code, output.getvalue()
+
+        code, _ = check(False)
+        self.assertEqual(code, 0)
+        (self.wf_dir / "references" / "environment.md").write_text("手改清单\n", encoding="utf-8")
+        code, output = check(False)
+        self.assertEqual(code, 0)
+        code, output = check(True)
+        self.assertEqual(code, 1)
+        self.assertIn("[同步]", output)
+
+    def test_due_by_age_origin_or_local_change(self):
+        key = ("commit", "owner/repo", "")
+        obs = dict(origin=list(key), installed="1", upstream="a" * 40, checked_at="2026-12-12")
+        with mock.patch.object(wf, "today", return_value="2026-12-18"):
+            self.assertFalse(wf.update_due(obs, key, "1"))
+            self.assertTrue(wf.update_due(obs, key, "2"))
+            self.assertTrue(wf.update_due(obs, ("commit", "other/repo", ""), "1"))
+        with mock.patch.object(wf, "today", return_value="2026-12-19"):
+            self.assertTrue(wf.update_due(obs, key, "1"))
+
+    def test_preview_write_failure_and_cache(self):
+        e = self.reference_entry(self.make_skill())
+        original = self.write_sources([e])
+        args = argparse.Namespace(timeout=1, write=False, json=True, no_run=True)
+        def refresh(auto=False):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return wf.refresh_versions(self.wf_dir, wf.load_sources(self.wf_dir), args, auto=auto)
+        with mock.patch.object(wf, "github_latest_commit", return_value={"sha": "b" * 40}) as query:
+            refresh()
+            self.assertEqual(original, wf.load_sources(self.wf_dir))
+            args.write = True
+            refresh()
+            refresh(True)
+            self.assertEqual(query.call_count, 2)
+            query.return_value = None
+            self.assertEqual(refresh(), 1)
+            refresh(True)
+            self.assertEqual(query.call_count, 3)
+        result = wf.load_sources(self.wf_dir)
+        self.assertEqual(wf.dependency_digest(original), wf.dependency_digest(result))
+        row = result["sources"][0]
+        self.assertEqual(row["observed"]["upstream"], "b" * 40)
+        self.assertEqual(row["source"], e["source"])
+        self.assertEqual(wf.environment_sync_notes(self.wf_dir), ([], 0))
+
+    def test_oil_dedup_and_private_skip(self):
+        entries = [dict(name=n, mode="reference", source=dict(url="https://ui.oiloil.org", private=n=="c")) for n in "abc"]
+        data = self.write_sources(entries)
+        args = argparse.Namespace(timeout=1, write=True, json=True, no_run=True)
+        with mock.patch.object(wf, "oil_versions", return_value={n:{"latest":"1.2.3"} for n in "abc"}) as api, contextlib.redirect_stdout(io.StringIO()):
+            wf.refresh_versions(self.wf_dir, data, args)
+        api.assert_called_once()
+        self.assertNotIn("observed", entries[2])
+        self.assertEqual(entries[1]["observed"]["upstream"], "1.2.3")
+
+    def test_refresh_env_uses_same_date_as_sources(self):
+        skill = self.make_skill()
+        self.write_sources([self.reference_entry(skill)])
+        self.sync_env()
+        data = json.loads((self.wf_dir / "sources.json").read_text(encoding="utf-8"))
+        env_text = (self.wf_dir / "references" / "environment.md").read_text(encoding="utf-8")
+        self.assertIn(f"更新时间：{data['updated']}", env_text)
+        self.assertEqual(data["env_digest"], wf.hashlib.sha256(env_text.encode("utf-8")).hexdigest())
+        with mock.patch.object(wf, "resolve_entry", return_value=skill):
+            self.assertEqual(wf.environment_sync_notes(self.wf_dir), ([], 0))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

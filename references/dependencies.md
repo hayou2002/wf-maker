@@ -75,6 +75,22 @@ py -3 scripts/wf.py bundle wf-xxx 技能名 --uses "用在哪一步"
 
 `latest` 可选；没有时，`deps` 会尝试从 GitHub 发布页查最新版，查不到就显示「—」。
 
+## 严格同步审计
+
+升版写入时，首次、来源或本机技能版本变化、距上次成功满 7 天才查对应上游。失败保留上次成功值，当天不自动重试。用 `bump --offline` 跳过。日常调用不查新。
+
+`deps wf-xxx --refresh` 预览，追加 `--write` 将结果写到原条目的 `observed` 并刷新清单。GitHub 技能查对应目录最近提交，系统工具查最新正式 Release，Oil 商店合并查询。私有项跳过联网。只执行支持的本机版本命令，`--no-run` 可禁用。失败项返回非零，其余成功项可登记。安装、验证过的版本、文件摘要独立维护。
+
+维护时跑 `py -3 scripts/wf.py check wf-xxx --sync`（只读，复用 `check`，不新增登记表）：
+
+- 来源缺失：技能没有 repo / url / install / private / plugin，系统依赖缺安装方式或来源。
+- 版本、commit、摘要证据：GitHub 来源缺 commit / version；登记版本与已装版本不符；`files` 与 `digest` 不一致；旧登记缺 digest。
+- 已装文件漂移：当前离线文件摘要与登记 `digest` 不同；只报告，不自动重算或信任新摘要，读变更后重新 `link`。
+- 派生环境清单：`references/environment.md` 与当前登记/已装版本或 `env_digest` 不符；重跑 `wf.py env`。
+- 内置区分：`bundle` / `vendor` 核对副本目录与 `bundle.digest`，不按引用要求安装源，也不把副本变化当上游更新。
+
+`bump --write` 前会先查目标工作流的环境清单；清单落后时拒绝写入，先 `env` 再升版。旧工作流默认 `check` / `deps` 行为不变，`--sync` 才启用严格审计。
+
 ## 分享前检查
 
 ```bash

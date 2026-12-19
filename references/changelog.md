@@ -2,6 +2,13 @@
 
 版本体系统一从 `0.0.1` 起算；这里只记 maker 自身的实质改动。
 
+## 0.0.9
+
+- 新增严格依赖同步审计 `check <工作流> --sync`：只读核对来源缺失、版本/commit/摘要证据、已装文件漂移、派生环境清单与登记不一致、内置副本区分。复用 `check`，不加新命令或第二份登记表；不自动重算或信任新摘要。
+- `bump --write` 写入前检查目标工作流的环境清单；清单与登记不同步时拒绝写入，要求先跑 `env`。
+- 修正 `refresh_env` 日期顺序：先定 `updated` 再渲染，清单日期与 `sources.json` 一致；默认 `check` / `deps` 与旧工作流登记保持兼容。
+- 升版按需查新，支持 `deps --refresh --write`，记录本机和上游版本，保留已验证基线。
+
 ## 0.0.8
 
 - 增加架构取舍、独立与交接验收、反馈归属和可执行规则反例。借鉴 pstack 的 reframe、in-your-own-words、poteto-mode、swarm、blast-radius、create-verification-skill、automate-me、no-prose，不加载其整套运行规则。

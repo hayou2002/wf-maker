@@ -61,6 +61,8 @@ py -3 <wf-maker>/scripts/wf.py validate <工作流>
 
 默认每次升一个修订号（+0.0.1），同时把原因追加到 `sources.json` 的 `history`。不按功能大小跳 `minor` / `major`；老用法失效时在 `history` 写 breaking 说明，发布时用 tag / Release 讲清楚。改完必须复验，只改完不验等于没改完。
 
+维护收口跑 `wf.py check <工作流> --sync`：只读核对来源、版本 / commit / 摘要证据、已装文件漂移、内置副本和派生环境清单是否同步；旧登记缺摘要会报缺证据，不会自动重写摘要。`bump --write` 发现环境清单与登记不同步会先拒绝写入；先跑 `wf.py env <工作流>` 再 bump，不自动信任新摘要。
+
 同一次维护批次只 `bump` 一次。不要先手改 `metadata.version` 再跑 `bump`，否则会二次递增。
 
 ## 回滚与恢复
@@ -196,7 +198,7 @@ py -3 <wf-maker>/scripts/wf.py source <工作流> <技能> --repo owner/repo --s
 
 首次使用主动全量探测；之后同一份依赖清单不重复扫。真正用到某个依赖却发现没有时，用 `--need 名字` 触发补装和复查。`deps` 是体检，不改文件；`--fix` 才会安装，默认逐项确认，非交互环境要显式加 `--yes`。首次齐全只回一行，之后默认静默；`--quiet` 首次也静默。分享前必须跑一次 `deps --portable`，确认没有「来源缺失」；确实不便分发的私有依赖标 `source.private: true`。
 
-清单是生成物，不要手改。要改内容就改 `sources.json` 里的字段，或重跑 `link` / `bundle`，然后重新生成。
+清单是生成物，不要手改。要改内容就改 `sources.json` 里的字段，或重跑 `link` / `bundle`，然后重新生成。维护时用 `check <工作流> --sync` 核对清单与登记/已装版本是否一致；不一致先重跑 `env`，不手改清单，也不自动改登记摘要。
 
 ## 路径解析
 

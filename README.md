@@ -14,7 +14,7 @@
 npx skills add hayou2002/wf-maker
 ```
 
-也可以从仓库的 Releases 页面下载 `wf-maker-0.0.8.zip`，解压后把整个 `wf-maker/` 放进技能目录。命令行工具使用 Python 3。完整校验、快照和升版还需要 `oil-skill-creator`。
+也可以使用本地交付的 `wf-maker-0.0.9.zip`，解压后把整个 `wf-maker/` 放进技能目录。命令行工具使用 Python 3。完整校验、快照和升版还需要 `oil-skill-creator`。
 
 ## 快速体验
 
@@ -29,6 +29,14 @@ python3 scripts/wf.py roots
 python3 scripts/wf.py check wf-maker --strict
 python3 scripts/wf_factory.py --spec assets/workflow-spec.example.json --dry-run
 ```
+
+## 0.0.9 新增能力
+
+升版按需查新。`wf.py deps wf-xxx --refresh` 可预览，追加 `--write` 登记并生成清单。不会安装新版或改写依赖摘要。
+
+- 维护收口跑 `wf.py check wf-xxx --sync`：只读核对来源缺失、版本/commit/摘要证据、已装文件漂移、派生环境清单和内置副本区分；不自动改登记摘要。
+- `bump --write` 先检查目标工作流的环境清单，清单落后就拒绝写入；先 `wf.py env wf-xxx` 再升版。
+- 默认 `check` / `deps` 行为不变，旧工作流登记继续可用。
 
 ## 0.0.8 新增能力
 
@@ -96,7 +104,7 @@ py -3 scripts/wf.py deps wf-xxx --bootstrap # 首次依赖探测
 
 - 每个维护批次只 `+0.0.1`，补丁号满 100 进位；只在收口升一次。
 - 改前有 Git 用 Git，没有就 `snapshot`；改后 `check` + `validate`，恢复步骤也走同一套退路。
-- 依赖首次 `--bootstrap`，之后按需 `--need`；分享前 `--portable` 必须没有来源缺口。
+- 依赖首次 `--bootstrap`，之后按需 `--need`；分享前 `--portable` 必须没有来源缺口；维护收口用 `check <工作流> --sync` 核对依赖登记与环境清单同步。
 - 版本变化写 `references/changelog.md`；工作流自己的变化写 `sources.json` 的 `history`。
 
 ## 同系列
