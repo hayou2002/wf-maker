@@ -3,7 +3,7 @@ name: wf-maker
 description: "创建、审计、翻新或退役 wf- 工作流时先走这条：先把真实任务跑通，再提炼工作流 Skill，登记依赖、查触发碰撞、留证据、管版本与回滚。用户说「做成工作流」「整理成一套流程」「更新/检查某个工作流」「工作流体检/清理」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流业务；单个 Skill 建设交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.9"
+  version: "0.0.10"
 ---
 
 # wf-maker
@@ -24,6 +24,7 @@ metadata:
 | 「看看工作流有没有跟上 maker」 | 盘点 `audit` | [lifecycle.md](references/lifecycle.md) | 给待刷新 / 待盖章清单，不动内容 |
 | 「更新 / 检查某个工作流」 | 维护 | [maintenance.md](references/maintenance.md) + [evaluation.md](references/evaluation.md) | 报漂移与建议，等用户点名改哪条 |
 | 「这个技能能不能删 / 改名」 | 体检 | [governance.md](references/governance.md) | 给引用关系与影响，不动手 |
+| 「给工作流配助手 / 维护角色模板」 | 核实角色、更新提示、同步模板 | [Agent 模板与助手](references/agent-templates.md) | 分别确认配置保存与实际行为 |
 
 ## 先做架构判断
 
@@ -46,6 +47,8 @@ py -3 scripts/wf.py overlap wf-xxx
 - 描述改过就先跑 `trigger`，不要等真实任务里才发现抢场景。
 
 工作流只写调度和交接：什么时候派谁、交出什么、怎么验收；角色专属的完整执行规范放对应子 Agent 配置或技能本体，不在每次任务包里重复。
+
+需要配套助手时读[内置 Agent 提示词模板与正式助手](references/agent-templates.md)。按直接使用和协作使用区分职责，协作时默认规划，授权后定点处理难题。正式助手与模板分别验收。
 
 ## 定档
 
@@ -121,7 +124,7 @@ py -3 scripts/wf.py overlap wf-xxx
 
 ## 资源导航
 
-**创建与结构**：[workflow-format.md](references/workflow-format.md) · [fusion-rules.md](references/fusion-rules.md) · [writing.md](references/writing.md) · [reference-libraries.md](references/reference-libraries.md) · [file-governance.md](references/file-governance.md)
+**创建与结构**：[Agent 模板](references/agent-templates.md) · [workflow-format.md](references/workflow-format.md) · [fusion-rules.md](references/fusion-rules.md) · [writing.md](references/writing.md) · [reference-libraries.md](references/reference-libraries.md) · [file-governance.md](references/file-governance.md)
 
 **评估与维护**：[evaluation.md](references/evaluation.md) · [maintenance.md](references/maintenance.md) · [usability.md](references/usability.md) · [lifecycle.md](references/lifecycle.md) · [governance.md](references/governance.md)
 
