@@ -3,7 +3,7 @@ name: wf-maker
 description: "创建、审计、翻新或退役 wf- 工作流时先走这条：先把真实任务跑通，再提炼工作流 Skill，登记依赖、查触发碰撞、留证据、管版本与回滚。用户说「做成工作流」「整理成一套流程」「更新/检查某个工作流」「工作流体检/清理」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流业务；单个 Skill 建设交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.10"
+  version: "0.0.11"
 ---
 
 # wf-maker

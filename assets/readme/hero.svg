@@ -1,16 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="342" viewBox="0 0 1200 342" role="img" aria-labelledby="title desc">
-<title id="title">wf-maker · 工作流架构设计</title><desc id="desc">真实任务分流到复用技能、脚本或工作流三条路径，汇合后核对证据。</desc>
-<defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#d9c9ae"/></pattern></defs>
-<rect width="1200" height="342" rx="24" fill="#fcf7ec"/>
-<rect x="550" y="22" width="626" height="298" fill="url(#dots)"/>
-<g font-family="'Segoe UI','Microsoft YaHei',sans-serif" fill="#29261d">
-<path d="M58 65h40" stroke="#c46429" stroke-width="5"/><text x="114" y="71" font-size="17" font-weight="bold" letter-spacing="3" fill="#985021">WORKFLOW ARCHITECT</text>
-<text x="53" y="169" font-size="86" font-weight="700" letter-spacing="-3">wf-maker</text>
-<text x="58" y="229" font-size="28" font-weight="600">从真实任务到可验证的工作流</text>
-<text x="60" y="287" font-size="19" fill="#77634a">v0.0.8　 /　64 份领域指南　 /　MIT</text>
-<g stroke="#a97843" stroke-width="3" fill="none"><path d="M631 171H786M698 171V99Q698 76 721 76H786M698 171V243Q698 266 721 266H786M925 76H966Q989 76 989 99V243Q989 266 966 266H925M925 171H1058"/></g>
-<g fill="#a97843"><circle cx="698" cy="171" r="6"/><circle cx="989" cy="171" r="6"/></g>
-<rect x="554" y="138" width="112" height="66" rx="14" fill="#342e23"/>
-<g fill="#fffdf8" stroke="#cba97e" stroke-width="2"><rect x="758" y="46" width="174" height="60" rx="12"/><rect x="758" y="141" width="174" height="60" rx="12"/><rect x="758" y="236" width="174" height="60" rx="12"/></g>
-<g text-anchor="middle" font-size="22" font-weight="600"><text x="610" y="179" fill="#fffaf2">任务</text><text x="845" y="84">复用技能</text><text x="845" y="179">编写脚本</text><text x="845" y="274">设计工作流</text></g>
-<circle cx="1080" cy="171" r="51" fill="#285b4b"/><path d="m1058 170 15 15 29-31" fill="none" stroke="#fffaf2" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><text x="1080" y="259" text-anchor="middle" font-size="21" fill="#285b4b" font-weight="bold">核对证据</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+<title id="title">wf-maker</title><desc id="desc">把真实任务做成工作流。直接使用时交付，受委派时先规划。</desc>
+<defs><clipPath id="edge"><rect width="1200" height="400" rx="30"/></clipPath><pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.3" fill="#24375b" opacity=".16"/></pattern></defs>
+<g clip-path="url(#edge)" font-family="Segoe UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif" fill="#24375b">
+<rect width="1200" height="400" rx="30" fill="#fcf3e4"/><path fill="url(#dots)" d="M596 0h604v400H596z"/>
+<g fill="#b34425"><path d="M61 58l17-10 17 10-17 10zM61 68l17 10 17-10v6L78 84 61 74z"/><text x="112" y="74" font-weight="700" font-size="21" letter-spacing="3">WORKFLOW BUILDER</text></g>
+<text x="55" y="182" font-size="82" letter-spacing="-3" font-weight="700">wf-maker</text>
+<text x="61" y="246" font-size="36" font-weight="600">把常做的事，变成工作流</text>
+<path d="M62 294H540" stroke="#24375b" opacity=".23"/><text x="62" y="344" font-size="25" fill="#b34425">任务分流　/　助手协作　/　行为验收</text>
+<path d="M669 89V57q0-16 16-16h138l27 25h237q15 0 15 15v231H669z" fill="#e9b46c" transform="rotate(-4 886 180)"/>
+<rect x="660" y="76" width="480" height="278" rx="15" fill="#24375b"/><rect x="653" y="69" width="480" height="278" rx="15" fill="#fffdf7" stroke="#24375b" stroke-width="2"/>
+<text x="688" y="123" font-size="27" font-family="Consolas,monospace" font-weight="bold">AGENTS.md</text><text x="1099" y="121" text-anchor="end" font-size="21" fill="#b34425">角色模板</text><path d="M688 147h410" stroke="#24375b"/>
+<path d="M703 178v110h40m-40-81h40" stroke="#b34425" stroke-width="3" fill="none"/><g fill="#b34425"><circle cx="703" cy="178" r="6"/><circle cx="743" cy="207" r="6"/><circle cx="743" cy="288" r="6"/></g>
+<g font-size="27" font-weight="600"><text x="766" y="216">直接使用</text><text x="766" y="297">协作使用</text></g><g font-size="25" fill="#b34425"><text x="944" y="216">按需交付</text><text x="944" y="297">优先规划</text></g>
+</g></svg>

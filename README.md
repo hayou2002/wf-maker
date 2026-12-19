@@ -1,12 +1,12 @@
 # wf-maker
 
-![wf-maker · 从真实任务到可验证的工作流](assets/readme/hero.svg)
+![wf-maker 将真实任务整理为工作流，配套助手可直接交付或受委派出方案](assets/readme/hero.svg)
 
 **把反复要做的事，整理成 Agent 能独立执行、你能验收的工作流。**
 
 比如你每周都要整理一批资料。Maker 会先弄清楚你是想按目录归档，还是要给每条结论找到出处。前者要检查重名和误覆盖，后者要核对来源。明确验收标准后，再决定复用已有 Skill、写一个小脚本，还是创建完整工作流。
 
-[安装](#安装) · [快速体验](#快速体验) · [查看示例规格](assets/workflow-spec.example.json) · [更新记录](references/changelog.md)
+**v0.0.11** · [安装](#安装) · [快速体验](#快速体验) · [配套助手](#给工作流配一个助手) · [查看示例规格](assets/workflow-spec.example.json) · [更新记录](references/changelog.md)
 
 ## 安装
 
@@ -14,7 +14,7 @@
 npx skills add hayou2002/wf-maker
 ```
 
-也可以使用本地交付的 `wf-maker-0.0.9.zip`，解压后把整个 `wf-maker/` 放进技能目录。命令行工具使用 Python 3。完整校验、快照和升版还需要 `oil-skill-creator`。
+也可以使用本地交付的 `wf-maker-0.0.11.zip`，解压后把整个 `wf-maker/` 放进技能目录。命令行工具使用 Python 3。完整校验、快照和升版还需要 `oil-skill-creator`。
 
 ## 快速体验
 
@@ -29,6 +29,22 @@ python3 scripts/wf.py roots
 python3 scripts/wf.py check wf-maker --strict
 python3 scripts/wf_factory.py --spec assets/workflow-spec.example.json --dry-run
 ```
+
+## 给工作流配一个助手
+
+> 给资料整理工作流配一个助手。我直接找它时，让它完成归档。其他助手请它帮忙时，先让它规划分类和重名处理规则。
+
+同一个助手，根据谁在调用、允许做什么来决定行动范围。
+
+| 调用场景 | 助手怎么做 | 如何验收 |
+| --- | --- | --- |
+| 用户直接要求归档 | 规划目录，按授权整理，核对结果 | 原件可找回，同名文件都保留 |
+| 主助手委派只读评审 | 找出冲突，给出规则、反例和检查方法 | 文件保持原样，主助手能按方案执行 |
+| 协作中授权解决一个难点 | 只处理指定的冲突，交回结果与证据 | 其他目录未变，剩余问题明确 |
+
+Maker 在工作流里保留通用的 `references/templates/AGENTS.md`。正式助手通过宿主的角色管理入口创建或维护。已有角色先备份，只更新获准修改的部分，回读后再同步模板。安装工作流不会自动改动助手。
+
+[查看助手创建与行为验收指南](references/agent-templates.md) · [查看工作流结构](references/workflow-format.md)
 
 ## 0.0.9 新增能力
 
