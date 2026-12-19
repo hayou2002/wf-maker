@@ -2,6 +2,11 @@
 
 版本体系统一从 `0.0.1` 起算；这里只记 maker 自身的实质改动。
 
+## 0.0.8
+
+- 增加架构取舍、独立与交接验收、反馈归属和可执行规则反例。借鉴 pstack 的 reframe、in-your-own-words、poteto-mode、swarm、blast-radius、create-verification-skill、automate-me、no-prose，不加载其整套运行规则。
+- 内置 Pathfinder 原始索引、领域指南和 MIT 许可。增加资料自检、影响分析与行为记录检查。旧规格可继续使用。
+
 ## 0.0.7
 
 - 把 `maintenance.md` 拆成「变更与回滚」+ `evaluation.md`（内容评估、重叠、触发、盲测、四层验证、证据）；`maintenance.md` 从 312 行降到约 205 行。

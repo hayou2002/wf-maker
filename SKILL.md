@@ -3,7 +3,7 @@ name: wf-maker
 description: "创建、审计、翻新或退役 wf- 工作流时先走这条：先把真实任务跑通，再提炼工作流 Skill，登记依赖、查触发碰撞、留证据、管版本与回滚。用户说「做成工作流」「整理成一套流程」「更新/检查某个工作流」「工作流体检/清理」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流业务；单个 Skill 建设交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.7"
+  version: "0.0.8"
 ---
 
 # wf-maker
@@ -24,6 +24,10 @@ metadata:
 | 「看看工作流有没有跟上 maker」 | 盘点 `audit` | [lifecycle.md](references/lifecycle.md) | 给待刷新 / 待盖章清单，不动内容 |
 | 「更新 / 检查某个工作流」 | 维护 | [maintenance.md](references/maintenance.md) + [evaluation.md](references/evaluation.md) | 报漂移与建议，等用户点名改哪条 |
 | 「这个技能能不能删 / 改名」 | 体检 | [governance.md](references/governance.md) | 给引用关系与影响，不动手 |
+
+## 先做架构判断
+
+Maker 负责工作流架构。创建或翻新前先读 [架构取舍](references/fusion-rules.md)，用实际任务决定直接办理、工具化、改旧或新建。领域陌生或跨专业时，先查 [Pathfinder 原版索引](assets/pathfinder/INDEX.md)，按需读领域指南。与用户讨论目标、关键取舍和可观察结果，沿用大纲确认，不另加关卡。
 
 ## 开工前：先查重
 
@@ -63,7 +67,7 @@ py -3 scripts/wf.py overlap wf-xxx
 2. **查参考与候选**：先跑 `scan --match "reference-library 参考库"` 找本机共享库，没有就跳过；再列必用、可选、无关三档。提到的技能、路径、命令先实测，没跑过标「未验证」。
 3. **定融合方式**：默认引用；有 GitHub 上游不内置，确需快照才加 `--snapshot`；插件提供的只登记来源。把融合表给用户勾完再动手。
 4. **生成登记**：`wf.py build --spec` 一次生成并自检，规格见 [workflow-spec.example.json](assets/workflow-spec.example.json)；手工补依赖用 `link` / `bundle`，每个依赖写清「是什么、从哪来、什么版本、怎么装、怎么验」；重复动作用 `script new`，复用已有脚本用 `script attach`；场景 SOP 只在用户点名时加进工作流的 sops 子目录。
-5. **自检收尾**：按「验证分四层」做 L0–L3；只跑 `check` / `validate` 不算通过。再做一次体系回看：新内容是不是放在最顺的位置、有没有重复或体量超线；见 [lifecycle.md](references/lifecycle.md)。
+5. **自检收尾**：完整档保留独立案例，用 `wf.py evidence <工作流>` 查验记录；按「验证分四层」做 L0–L3；只跑 `check` / `validate` 不算通过。再做一次体系回看：新内容是不是放在最顺的位置、有没有重复或体量超线；见 [lifecycle.md](references/lifecycle.md)。
 
 融合取舍见 [fusion-rules.md](references/fusion-rules.md)；文件结构与写作要求见 [workflow-format.md](references/workflow-format.md)。
 
@@ -97,7 +101,7 @@ py -3 scripts/wf.py overlap wf-xxx
 
 ## 重点强调与约束
 
-- C1 同一件事被强调两次：升级成约束、停点或脚本，不再重复解释。
+- C1 重复反馈先查失效原因和适用范围，按 [反馈归属](references/constraints.md) 处理。
 - C2 删除、覆盖、发布、改全局 `AGENTS.md`：先说明影响再动手。
 - C3 密钥值不进工作流、清单、对话或日志。
 - C4 技能正文不抄进工作流，只登记引用；内置只做快照。

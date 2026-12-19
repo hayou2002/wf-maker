@@ -1,21 +1,44 @@
 # wf-maker
 
-> 当前版本：`0.0.7`（2026-12-12）
+![wf-maker · 从真实任务到可验证的工作流](assets/readme/hero.svg)
 
-![wf-maker 工作流示意：五步做成工作流，脚本只回读结论](assets/readme/hero.svg)
+**把反复要做的事，整理成 Agent 能独立执行、你能验收的工作流。**
 
-把日常反复要走的流程，做成一个 `wf-` 开头的工作流 Skill，并负责它之后的更新、体检、评测与退役。
+比如你每周都要整理一批资料。Maker 会先弄清楚你是想按目录归档，还是要给每条结论找到出处。前者要检查重名和误覆盖，后者要核对来源。明确验收标准后，再决定复用已有 Skill、写一个小脚本，还是创建完整工作流。
 
-它不替你做事，只负责把**流程、依赖、边界和证据**组织清楚。适合「同一件事每周都要走一遍、每次都要重新想一遍」的情况。
+[安装](#安装) · [快速体验](#快速体验) · [查看示例规格](assets/workflow-spec.example.json) · [更新记录](references/changelog.md)
 
-## 六条原则
+## 安装
 
-1. **先跑真实任务，再固化。** 没跑通的流程先别写成 Skill；记录返工、判断标准和失败处理，再提炼阶段。
-2. **只登记引用，不抄正文。** 原技能更新后工作流照旧生效；真变了由 `check` 报出来，用户决定改哪几条。
-3. **大纲先给人看。** 先出阶段、产出和停点，停下等确认，再填依赖和细节。
-4. **确定的事交给脚本。** 重复、确定、可验证的步骤落进 `scripts/`；脚本只回一行「结论 + 证据 + 退出码」。
-5. **长期靠单源和证据。** 入口、playbook、habits 各有体量线；触发测试、盲测、真实任务证据写在固定位置，不靠「感觉不错」。
-6. **关键动作先问。** 隐藏、删除、覆盖、改全局路由和发布，先说影响再动手；密钥值不进任何文件或对话。
+```bash
+npx skills add hayou2002/wf-maker
+```
+
+也可以从仓库的 Releases 页面下载 `wf-maker-0.0.8.zip`，解压后把整个 `wf-maker/` 放进技能目录。命令行工具使用 Python 3。完整校验、快照和升版还需要 `oil-skill-creator`。
+
+## 快速体验
+
+在支持 Skill 的助手里试试这句话。
+
+> 用 wf-maker 把每周整理资料的过程做成工作流。先找能复用的工具，遇到同名文件保留原件。先给我看大纲，等我确认再创建。
+
+也可以进入 wf-maker 目录，先做三项只读检查。Windows 可把 `python3` 换成 `py -3`。
+
+```bash
+python3 scripts/wf.py roots
+python3 scripts/wf.py check wf-maker --strict
+python3 scripts/wf_factory.py --spec assets/workflow-spec.example.json --dry-run
+```
+
+## 0.0.8 新增能力
+
+| 想知道什么 | 怎么用 | 结果怎样解读 |
+| --- | --- | --- |
+| 陌生领域该注意什么？ | 读 [Pathfinder 索引](assets/pathfinder/INDEX.md)，再选 1–3 份指南 | 从 64 份指南中找专业方法和常见误区，再结合实际材料核实 |
+| 改一个 Skill 会影响谁？ | `wf.py impact wf-design` | 列出已登记的直接与间接引用，宿主规则和隐式调用另查 |
+| 工作流可以交付了吗？ | `wf.py evidence wf-example` | 核对案例状态和证据文件，实际结果仍须评审 |
+
+完整工作流可在规格里添加 `cases`。生成后，`evals/behavior.json` 中的案例初始状态为 `BLOCKED`。分别试一次直接请求、相近但不应触发的请求，以及上游交接。留下实际结果再标记通过。旧规格不填这个字段也能生成。
 
 ## 生成的工作流
 
@@ -38,16 +61,6 @@ wf-<名字>/
 
 `SKILL.md` 给 Agent，`README.md` 给人；两边都写的只留一份主源，另一处链接。
 
-## 第一次用
-
-```bash
-cd <wf-maker>
-py -3 scripts/wf.py roots
-py -3 scripts/wf.py route
-```
-
-运行只依赖 Python 3；`validate` / `snapshot` / `bump` 复用 `oil-skill-creator`，没装时只做创建与 `check`。
-
 ## 常用命令
 
 ```bash
@@ -66,14 +79,14 @@ py -3 scripts/wf.py bump wf-xxx --reason "改了什么" --write
 py -3 scripts/wf.py deps wf-xxx --bootstrap # 首次依赖探测
 ```
 
-全部子命令支持 `--json`；完整列表看 `py -3 scripts/wf.py --help`。
+完整命令列表看 `py -3 scripts/wf.py --help`。
 
 ## 质量证据
 
 结构全绿不等于好用。最少要有一份真实任务记录：
 
 - `overlap` 看描述和兄弟工作流是否抢同一句话。
-- `trigger` 生成 8–10 条正例和近邻负例；每条在新会话跑 3 次，正例命中低于 80% 或负例误触发高于 20% 就改描述。
+- `trigger` 生成正例草稿和近邻提示，需自行补齐真实正例和负例各 8–10 条；每条在新会话跑 3 次，正例命中低于 80% 或负例误触发高于 20% 就改描述。
 - 完整档再做旧版/新版两个无历史子 Agent 的盲测，最多 1–2 轮；结论写进 `evals/reviews/YYYY-MM-DD-<task>.md`。
 - 轻量工作流只做 L0 结构 + 触发测试 + 一个真实任务，不强制六维评分。
 
@@ -86,14 +99,6 @@ py -3 scripts/wf.py deps wf-xxx --bootstrap # 首次依赖探测
 - 依赖首次 `--bootstrap`，之后按需 `--need`；分享前 `--portable` 必须没有来源缺口。
 - 版本变化写 `references/changelog.md`；工作流自己的变化写 `sources.json` 的 `history`。
 
-## 安装
-
-```bash
-npx skills add hayou2002/wf-maker
-```
-
-也可以把整个目录放进技能目录（如 `~/.agents/skills/`）。
-
 ## 同系列
 
 - [wf-hana-app](https://github.com/hayou2002/wf-hana-app)：Hana 扩展应用开发
@@ -104,6 +109,6 @@ npx skills add hayou2002/wf-maker
 - [wf-study](https://github.com/hayou2002/wf-study)：学习与备考
 - [wf-wps-kb](https://github.com/hayou2002/wf-wps-kb)：WPS 个人知识库写入与读取
 
-## 许可
+## 许可与致谢
 
-MIT
+本项目采用 [MIT 许可](LICENSE)。内置 [Pathfinder](https://github.com/liliMozi/pathfinder) 由 liliMozi 创作，保留[原始许可](assets/pathfinder/LICENSE)与[来源、提交和文件摘要](assets/pathfinder.lock.json)。入口文件改名为 INDEX.md，正文和 64 份指南保持原样。工作流设计参考了 [Cursor pstack](https://github.com/cursor/plugins/tree/main/pstack)。

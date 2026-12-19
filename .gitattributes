@@ -1,0 +1,2 @@
+# Preserve the exact upstream bytes checked by pathfinder.lock.json on Windows too.
+assets/pathfinder/** -text

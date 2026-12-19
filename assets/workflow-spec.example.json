@@ -92,6 +92,11 @@
       "lang": "python"
     }
   ],
+  "cases": [
+    {"kind":"direct", "query":"把这份资料整理到指定位置", "expect":"回读目标文件并核对内容"},
+    {"kind":"negative", "query":"只告诉我这份资料应该放哪儿", "expect":"给出建议，不写文件"},
+    {"kind":"handoff", "query":"已确认目录和文件名，按原约定整理", "expect":"复用已确认路径，遇到重名先停"}
+  ],
   "system": [],
   "dependencies": []
 }

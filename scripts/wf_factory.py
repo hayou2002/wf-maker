@@ -66,6 +66,9 @@ def render_description(spec: dict) -> str:
 
 def validate_spec(spec: dict) -> list[str]:
     errors: list[str] = []
+    if 'cases' in spec:
+        from wf_review import case_errors
+        errors.extend(case_errors(spec['cases']))
     name = str(spec.get("name") or "")
     if not NAME_RE.fullmatch(name):
         errors.append("name 必须是小写 kebab-case 的 wf- 名称")
@@ -180,6 +183,8 @@ def render_skill_md(spec: dict) -> str:
         [
             "",
             "## 开工",
+            "",
+            "直接调用按原始需求开始。收到上游交接时复用已确认的有效信息，只复查冲突与缺口，保留本流程的验收与授权要求。",
             "",
             "- 第一次用：有 `scripts/check_deps.py` 就跑 `py -3 scripts/check_deps.py --bootstrap`；缺的按提示安装。",
             "- 以后：不主动全量检查；某一步真正用到依赖却发现没有时，跑 `py -3 scripts/check_deps.py --need 依赖名`。",
@@ -372,8 +377,14 @@ def write_spec(spec: dict, root: Path) -> Path:
         "sources": [],
     }
     (target / "sources.json").write_text(json.dumps(sources, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if 'cases' in spec:
+        cases = [dict(kind=c['kind'], query=c['query'], expect=c['expect'], status='BLOCKED', evidence='') for c in spec['cases']]
+        (target / 'evals').mkdir(exist_ok=True)
+        (target / 'evals' / 'behavior.json').write_text(json.dumps(cases, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     for relative, content in (spec.get("extra_files") or {}).items():
         path = target / relative
+        if not relative or Path(relative).drive or path.resolve() == target.resolve() or target.resolve() not in path.resolve().parents or path.exists():
+            raise FactoryError(f'附加文件越界或与生成文件冲突：{relative}')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(str(content).rstrip() + "\n", encoding="utf-8")
     return target

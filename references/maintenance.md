@@ -36,6 +36,10 @@
 
 ## 改工作流
 
+重要变更先按 [影响与回归](evaluation.md) 跑 impact。Maker 自身用 `wf.py check wf-maker --strict` 检查资料，另跑单测和 validate。它没有业务 sources.json。
+
+更新内置 Pathfinder 时先备份 Maker，查上游许可和变更，在工作副本中从同一审核过的 Git 提交按原始字节整体替换 assets/pathfinder 下的 INDEX.md（上游 SKILL.md 只改文件名以免嵌套注册）、LICENSE 与 domains/，不混入旧文件。逐一比对 git show 原件，再重建同级 pathfinder.lock.json 的 source、commit、files（相对路径到 SHA-256）。复查索引和跨领域引用，运行自检和真实样例后再切换。独立安装的 Pathfinder 不会自动覆盖这份快照。
+
 流程本身要动（加步骤、换技能、补判据）时，按这个顺序，不要直接上手改：
 
 ```bash

@@ -2123,7 +2123,7 @@ def new_constraints(title: str) -> str:
     return f"""# {title} · 重点强调与约束
 
 只放必须执行、能验证的规则；偏好放 habits，安全底线放红线。
-先保留下面五条通用约束，再补本工作流自己的约束；同一要求被强调两次就新增一条。
+先保留下面五条通用约束，再补本工作流自己的约束。重复反馈先查原因和适用范围，临时例外不升级。
 
 ## C1 停点不可跳过
 - 来源：安全底线
@@ -3103,7 +3103,31 @@ def check_growth(wf_dir: Path) -> list[str]:
     return notes
 
 
+def cmd_review(args) -> int:
+    from wf_review import impact, case_errors
+    if args.review == 'impact':
+        result = impact(args.target, map(load_sources, list_workflows()))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    root = need_wf(args.target)
+    try:
+        cases = json.loads((root / 'evals' / 'behavior.json').read_text(encoding='utf-8'))
+        errors = case_errors(cases, root)
+    except (OSError, ValueError) as exc:
+        errors = [str(exc)]
+    print(json.dumps({'errors': errors, 'scope': '仅核对记录和证据文件，结果需人工或独立评审。'}, ensure_ascii=False))
+    return int(bool(errors))
+
+
 def cmd_check(args) -> int:
+    if args.workflow and (args.workflow == 'wf-maker' or Path(args.workflow).resolve() == MAKER_ROOT):
+        from wf_review import check_library
+        notes = check_library(MAKER_ROOT)
+        if args.json:
+            print(json.dumps({'reports': [{'workflow': 'wf-maker', 'notes': notes}], 'blocking': len(notes)}, ensure_ascii=False))
+        else:
+            print('\n'.join(notes) or 'wf-maker：Pathfinder 原件与清单一致。另跑 validate 和单测。')
+        return int(bool(notes))
     if args.workflow:
         targets = [need_wf(args.workflow)]
     else:
@@ -3681,7 +3705,7 @@ def cmd_links(args) -> int:
             print(json.dumps({"skill": args.skill, "workflows": users}, ensure_ascii=False, indent=2))
             return 0
         if not users:
-            print(f"{args.skill} 没有被任何工作流引用，可以安全地隐藏或删除。")
+            print(f"{args.skill} 没有登记引用，仍需核查宿主和未登记调用。")
             return 0
         print(f"{args.skill} 被 {len(users)} 个工作流引用：")
         for name in users:
@@ -4126,6 +4150,11 @@ def build_parser() -> argparse.ArgumentParser:
     overlap.add_argument("--limit", type=int, default=5)
     overlap.add_argument("--min-score", type=float, default=0.12)
     overlap.set_defaults(func=cmd_overlap)
+
+    for action, help_text in [('impact', '查直接与传递引用'), ('evidence', '核对行为回归记录和证据文件')]:
+        review = sub.add_parser(action, help=help_text)
+        review.add_argument('target')
+        review.set_defaults(func=cmd_review, review=action)
 
     trigger = sub.add_parser("trigger", help="为工作流生成触发测试模板")
     trigger.add_argument("workflow")
