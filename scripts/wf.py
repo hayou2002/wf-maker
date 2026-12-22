@@ -906,6 +906,9 @@ def skill_dependency_row(
         "name": name,
         "mode": mode,
         "purpose": str(entry.get("uses") or ""),
+        "dependency": str(entry.get("dependency") or "optional"),
+        "route_role": str(entry.get("route_role") or ""),
+        "required": bool(entry.get("required", entry.get("dependency") in {"core", "conditional"})),
         "path": str(path) if path else "",
         "installed": installed,
         "installed_version": installed_version,
@@ -974,6 +977,9 @@ def system_dependency_row(
         "name": name,
         "mode": "system",
         "purpose": str(item.get("purpose") or ""),
+        "dependency": str(item.get("dependency") or "host"),
+        "route_role": str(item.get("route_role") or ""),
+        "required": bool(item.get("required", item.get("dependency") in {"core", "conditional"})),
         "path": "",
         "installed": present,
         "installed_version": actual_version,
@@ -1869,14 +1875,16 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
         "- 后续使用：不主动全量检查；某个步骤真正用到某依赖却发现没有时，跑 `py -3 scripts/check_deps.py --need 依赖名`。",
         "- 只有 wf-maker 时，把上面的 `check_deps.py` 换成 `wf.py deps <工作流>`。",
         "- 分享给其他人前跑一次 `deps --portable`，确保没有「来源缺失」。",
+        "- 依赖级别：`core` 缺失阻塞完整工作流，`conditional` 只在命中路径时阻塞，`optional` 允许降级，`host` 由宿主配置，`private` 不进入公共包。",
+        "- 状态要分开确认：已安装、已配置、已验证。文件存在或来源已登记，都不等于真实能力已经就绪。",
         "",
         "## 技能依赖",
         "",
-        "| 技能 | 版本 | 关系 | 来源 | 安装方式 | 用途 |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| 技能 | 级别 | 版本 | 关系 | 来源 | 安装方式 | 用途 |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     if not data["sources"]:
-        lines.append("| （尚未登记） | | | | | |")
+        lines.append("| （尚未登记） | | | | | | |")
     for entry in data["sources"]:
         source = entry.get("source", {})
         root = roots.get(source.get("root") or "")
@@ -1884,8 +1892,9 @@ def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
         version = version_cell(entry, source.get("version") or str(source.get("commit") or "")[:12], version)
         label = source_label(entry)
         lines.append(
-            "| {name} | {version} | {relation} | {source} | {install} | {uses} |".format(
+            "| {name} | {dependency} | {version} | {relation} | {source} | {install} | {uses} |".format(
                 name=entry.get("name", ""),
+                dependency=entry.get("dependency", "optional"),
                 version=version or "—",
                 relation=RELATION_LABELS.get(entry.get("mode", ""), entry.get("mode", "")),
                 source=label,
@@ -2492,6 +2501,16 @@ def cmd_link(args) -> int:
             payload["files"] = files
         else:
             payload["file_count"] = len(files)
+    dependency = str(getattr(args, "dependency", "") or "").strip()
+    if dependency:
+        payload["dependency"] = dependency
+    elif entry is not None and entry.get("dependency"):
+        payload["dependency"] = entry["dependency"]
+    route_role = str(getattr(args, "route_role", "") or "").strip()
+    if route_role:
+        payload["route_role"] = route_role
+    elif entry is not None and entry.get("route_role"):
+        payload["route_role"] = entry["route_role"]
     if args.credentials:
         payload["credentials"] = args.credentials
     if entry is not None:
@@ -4391,6 +4410,8 @@ def build_parser() -> argparse.ArgumentParser:
     link.add_argument("--url", help="来源网址（技能页、发布页或文档页）")
     link.add_argument("--install", help="自定义安装命令；deps --fix 会用")
     link.add_argument("--version", "--source-version", dest="source_version", help="上游版本、tag 或提交")
+    link.add_argument("--dependency", choices=["core", "conditional", "optional", "host", "private"], default="", help="依赖级别")
+    link.add_argument("--route-role", help="路由或阶段职责，例如阶段分流、任务交接")
     link.add_argument("--private", action="store_true", help="私有依赖，不随工作流分发")
     link.set_defaults(func=cmd_link)
 

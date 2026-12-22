@@ -43,6 +43,9 @@
       "digest": "sha256:…",
       "files": { "SKILL.md": "sha256:…" },
       "uses": "阶段 2：写方案",
+      "dependency": "core",
+      "route_role": "阶段分流",
+      "required": true,
       "credentials": "需要什么、放在哪",
       "config": "需要用户本人定什么",
       "config_where": "~/.oil-dev/preferences.md",
@@ -68,6 +71,9 @@
 - `route`：一句场景关键词，`wf.py route` 用它生成全局 `AGENTS.md` 的「场景 → 工作流」列表。不写长描述。
 - `schema` / `maker` / `reviewed`：工作流结构版本、最后一次审阅它的 maker 版本、审阅日期。`audit` 用它们判断待刷新 / 待盖章，`stamp` 负责写入。
 - `system`：不是技能、但流程离不开的本机专用工具。只写 LibreOffice、FFmpeg、Windows-MCP、DSH、Hana 这类专用件；Git、Node.js、Python、浏览器、SSH 等通用运行时不登记。每项写 `name` / `purpose` / `version` / `url` / `install` / `check`；可选 `latest` 写一条能打印最新版本的命令。`wf.py env` 会生成「系统依赖」表，刷新环境清单时不会丢。没有系统依赖就不写这个字段。
+- `dependency`：依赖级别，只能是 `core`、`conditional`、`optional`、`host` 或 `private`。`core` 缺失阻塞完整工作流，`conditional` 只在命中路径时阻塞，`optional` 可以降级，`host` 由宿主配置，`private` 不进入公共包。
+- `route_role`：该依赖承担的路由或阶段职责，例如阶段分流、任务交接或真实验收。
+- `required`：机器可读的阻塞标记。默认由 `dependency` 推导，显式填写时用于记录特殊门禁。
 - `config` / `config_where` / `config_status`：需要用户本人配置的事项、记在哪、是否已完成。`config_status` 只写 `needs-setup` 或 `done`；结果写进工作流 `habits.md`、本机偏好或项目 `AGENTS.md`，不改上游技能文件。
 - `history`：可选；每次实质改动一条 `{date, version, reason}`，由 `wf.py bump --reason` 追加。只记决定，不抄 diff。
 - 工作流级的同类字段放在 `sources.json` 顶层，用 `wf.py config <工作流> --needs "..." --where "..."` 登记；环境清单里渲染成 `(工作流)` 一行。

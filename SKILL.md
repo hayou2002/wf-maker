@@ -3,7 +3,7 @@ name: wf-maker
 description: "创建、审计、翻新或退役 wf- 工作流时先走这条：先把真实任务跑通，再提炼工作流 Skill，登记依赖、查触发碰撞、留证据、管版本与回滚。用户说「做成工作流」「整理成一套流程」「更新/检查某个工作流」「工作流体检/清理」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流业务；单个 Skill 建设交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.12"
+  version: "0.0.13"
 ---
 
 # wf-maker
@@ -46,7 +46,7 @@ py -3 scripts/wf.py overlap wf-xxx
 - 两个工作流会抢同一句话：只留一个主入口，另一个写进备注或收窄触发词。
 - 描述改过就先跑 `trigger`，不要等真实任务里才发现抢场景。
 
-工作流只写调度和交接：什么时候派谁、交出什么、怎么验收；角色专属的完整执行规范放对应子 Agent 配置或技能本体，不在每次任务包里重复。
+工作流只写调度和交接：什么时候派谁、交出什么、怎么验收；角色专属的完整执行规范放对应子 Agent 配置或技能本体，不在每次任务包里重复。公共 `environment.md` 是工作流的通用运行配方，私人资产只保存环境增量，不复制或替代公共配方。
 
 需要配套助手时读[内置 Agent 提示词模板与正式助手](references/agent-templates.md)。按直接使用和协作使用区分职责，协作时默认规划，授权后定点处理难题。正式助手与模板分别验收。
 
@@ -67,9 +67,9 @@ py -3 scripts/wf.py overlap wf-xxx
 ## 创建：完整
 
 1. **先跑真实任务，再出大纲**：先在不加载本 Skill 的情况下把真实任务跑通，记录步骤、返工、判断标准、失败处理和真正跑过的命令；再写 5–9 个阶段，每阶段写清接手、交出、判据、停点。`SKILL.md` 只留阶段表，`playbook.md` 先按阶段写全。写完停下等确认。
-2. **查参考与候选**：先跑 `scan --match "reference-library 参考库"` 找本机共享库，没有就跳过；再列必用、可选、无关三档。提到的技能、路径、命令先实测，没跑过标「未验证」。
+2. **查参考与候选**：先跑 `scan --match "reference-library 参考库"` 找本机共享库，没有就跳过；再列核心、条件性、可选、宿主和私人五类。提到的技能、路径、命令先实测，没跑过标「未验证」。路由核心或阶段必需的参考技能必须登记为核心依赖，不能按普通可选资料处理。
 3. **定融合方式**：默认引用；有 GitHub 上游不内置，确需快照才加 `--snapshot`；插件提供的只登记来源。把融合表给用户勾完再动手。
-4. **生成登记**：`wf.py build --spec` 一次生成并自检，规格见 [workflow-spec.example.json](assets/workflow-spec.example.json)；手工补依赖用 `link` / `bundle`，每个依赖写清「是什么、从哪来、什么版本、怎么装、怎么验」；重复动作用 `script new`，复用已有脚本用 `script attach`；场景 SOP 只在用户点名时加进工作流的 sops 子目录。
+4. **生成登记**：`wf.py build --spec` 一次生成并自检，规格见 [workflow-spec.example.json](assets/workflow-spec.example.json)；手工补依赖用 `link` / `bundle`，每个依赖写清「是什么、从哪来、什么版本、怎么装、怎么验、属于哪类、缺失怎么处理」；重复动作用 `script new`，复用已有脚本用 `script attach`；场景 SOP 只在用户点名时加进工作流的 sops 子目录。
 5. **自检收尾**：完整档保留独立案例，用 `wf.py evidence <工作流>` 查验记录；按「验证分四层」做 L0–L3；只跑 `check` / `validate` 不算通过。再做一次体系回看：新内容是不是放在最顺的位置、有没有重复或体量超线；见 [lifecycle.md](references/lifecycle.md)。
 
 融合取舍见 [fusion-rules.md](references/fusion-rules.md)；文件结构与写作要求见 [workflow-format.md](references/workflow-format.md)。
@@ -111,6 +111,8 @@ py -3 scripts/wf.py overlap wf-xxx
 - C4 技能正文不抄进工作流，只登记引用；内置只做快照。
 - C5 依赖必须可复现：来源、版本、安装、检查写全；无公开来源优先内置并清私人信息；只写本机路径不算。
 - C6 缺依赖先装再开工：首次 `--bootstrap` 全量探测；之后用到发现缺失再 `--need`，装好复查通过再继续。
+- C7 依赖级别必须明确：`core` 缺失阻塞完整工作流，`conditional` 只在命中路径时阻塞，`optional` 允许降级，`host` 由宿主配置，`private` 不进入公共包。
+- C8 环境状态必须区分已安装、已配置和已验证。只登记来源或看到文件存在，不能证明工作流已经完整可用。
 
 完整字段与执行证据见 [constraints.md](references/constraints.md)。
 

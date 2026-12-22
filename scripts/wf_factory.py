@@ -91,6 +91,9 @@ def validate_spec(spec: dict) -> list[str]:
         if not name:
             errors.append(f"依赖 {index} 缺少 name")
             continue
+        level = str(dependency.get("dependency") or "optional")
+        if level not in {"core", "conditional", "optional", "host", "private"}:
+            errors.append(f"依赖 {name} 的 dependency 需要是 core / conditional / optional / host / private")
         if not any(dependency.get(key) for key in ("repo", "url", "install", "private", "provider")):
             errors.append(
                 f"依赖 {name} 缺少来源：写 repo / url / install，"
@@ -376,6 +379,22 @@ def write_spec(spec: dict, root: Path) -> Path:
         "system": spec.get("system") or [],
         "sources": [],
     }
+    for dependency in spec.get("dependencies") or []:
+        item = {
+            "name": dependency["name"],
+            "mode": "inline" if dependency.get("provider") else "reference",
+            "source": {
+                key: dependency[key]
+                for key in ("repo", "subpath", "url", "install", "version", "provider", "private")
+                if dependency.get(key)
+            },
+            "recorded": today(),
+            "uses": dependency.get("uses", ""),
+            "dependency": dependency.get("dependency", "optional"),
+        }
+        if dependency.get("route_role"):
+            item["route_role"] = dependency["route_role"]
+        sources["sources"].append(item)
     (target / "sources.json").write_text(json.dumps(sources, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if 'cases' in spec:
         cases = [dict(kind=c['kind'], query=c['query'], expect=c['expect'], status='BLOCKED', evidence='') for c in spec['cases']]
