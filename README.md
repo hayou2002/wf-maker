@@ -119,8 +119,8 @@ py -3 scripts/wf.py deps wf-xxx --bootstrap # 首次依赖探测
 ## 维护与发布
 
 - 每个维护批次只 `+0.0.1`，补丁号满 100 进位；只在收口升一次。
-- 改前有 Git 用 Git，没有就 `snapshot`；改后 `check` + `validate`，恢复步骤也走同一套退路。
-- 依赖首次 `--bootstrap`，之后按需 `--need`；分享前 `--portable` 必须没有来源缺口；维护收口用 `check <工作流> --sync` 核对依赖登记与环境清单同步。
+- 改前有 Git 用 Git，没有就 `snapshot`；改后 `check` + `validate`，恢复步骤也走同一套退路。`validate` 默认检查基础结构与安全问题，宿主耦合只有显式加 `--universal` 才进入额外检查。
+- 依赖首次 `--bootstrap`，之后按需 `--need`；分享前 `--portable` 检查来源记录，不要求扩展资源完成所有宿主适配；维护收口用 `check <工作流> --sync` 核对依赖登记与环境清单同步。
 - 版本变化写 `references/changelog.md`；工作流自己的变化写 `sources.json` 的 `history`。
 
 ## 同系列

@@ -4314,7 +4314,13 @@ def cmd_validate(args) -> int:
         if record is None:
             raise SystemExit(f"没找到技能或目录：{args.target}")
         path = Path(record["path"])
-    command = [sys.executable, str(validator), str(path), "--strict", "--weak-model", "--universal"]
+    command = [sys.executable, str(validator), str(path), "--weak-model"]
+    if args.strict:
+        command.append("--strict")
+    if args.universal:
+        command.append("--universal")
+    if args.public:
+        command.append("--public")
     if args.json:
         command.append("--json")
     result = subprocess.run(command, capture_output=True, text=True)
@@ -4640,8 +4646,12 @@ def build_parser() -> argparse.ArgumentParser:
     unhide.add_argument("--apply", action="store_true")
     unhide.set_defaults(func=cmd_unhide)
 
-    validate = sub.add_parser("validate", help="用 oil-skill-creator 的校验器检查")
+    validate = sub.add_parser("validate", help="用 oil-skill-creator 的校验器检查核心结构")
     validate.add_argument("target", help="工作流名或路径")
+    validate.add_argument("--strict", action="store_true", help="把警告也视为失败")
+    validate.add_argument("--universal", action="store_true", help="额外检查宿主品牌与宿主耦合，默认只提示适配")
+    validate.add_argument("--public", action="store_true", help="检查公开 README")
+    validate.add_argument("--json", action="store_true", help="输出 JSON")
     validate.set_defaults(func=cmd_validate)
 
     snapshot = sub.add_parser("snapshot", help="改工作流或技能前留一份不再修改的旧版快照")
