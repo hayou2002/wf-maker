@@ -4300,6 +4300,41 @@ def cmd_bump(args) -> int:
     return code
 
 
+def _bundle_paths(wf_dir: Path) -> list[str]:
+    try:
+        data = load_sources(wf_dir)
+    except SystemExit:
+        return []
+    paths: list[str] = []
+    for entry in data.get("sources", []):
+        if entry.get("mode") != "bundle":
+            continue
+        directory = str((entry.get("bundle") or {}).get("dir") or "").strip("/")
+        if directory:
+            paths.append(directory.replace("\\", "/"))
+    return paths
+
+
+def _is_bundle_diagnostic(diagnostic: dict, bundle_paths: list[str]) -> bool:
+    path = str(diagnostic.get("path") or "").replace("\\", "/")
+    return any(path == root or path.startswith(root + "/") for root in bundle_paths)
+
+
+def _render_validation(payload: dict, skipped: list[dict], strict: bool) -> int:
+    diagnostics = list(payload.get("diagnostics") or [])
+    errors = sum(1 for item in diagnostics if item.get("severity") == "error")
+    warnings = sum(1 for item in diagnostics if item.get("severity") == "warning")
+    payload["summary"] = {"errors": errors, "warnings": warnings}
+    payload["passed"] = errors == 0 and (not strict or warnings == 0)
+    if skipped:
+        payload["extension_diagnostics"] = skipped
+        payload["extension_summary"] = {
+            "errors": sum(1 for item in skipped if item.get("severity") == "error"),
+            "warnings": sum(1 for item in skipped if item.get("severity") == "warning"),
+        }
+    return 0 if payload["passed"] else 1
+
+
 def cmd_validate(args) -> int:
     validator = creator_script("validate_skill.py")
     if validator is None:
@@ -4314,19 +4349,38 @@ def cmd_validate(args) -> int:
         if record is None:
             raise SystemExit(f"没找到技能或目录：{args.target}")
         path = Path(record["path"])
-    command = [sys.executable, str(validator), str(path), "--weak-model"]
-    if args.strict:
-        command.append("--strict")
-    if args.universal:
-        command.append("--universal")
+    command = [sys.executable, str(validator), str(path), "--weak-model", "--json"]
     if args.public:
         command.append("--public")
-    if args.json:
-        command.append("--json")
+    if args.universal:
+        command.append("--universal")
     result = subprocess.run(command, capture_output=True, text=True)
-    sys.stdout.write(result.stdout)
-    sys.stderr.write(result.stderr)
-    return result.returncode
+    try:
+        payload = json.loads(result.stdout)
+    except (TypeError, ValueError):
+        sys.stdout.write(result.stdout)
+        sys.stderr.write(result.stderr)
+        return result.returncode
+
+    bundle_paths = [] if args.full or args.universal else _bundle_paths(path)
+    diagnostics = list(payload.get("diagnostics") or [])
+    skipped = [item for item in diagnostics if _is_bundle_diagnostic(item, bundle_paths)]
+    payload["diagnostics"] = [item for item in diagnostics if item not in skipped]
+    code = _render_validation(payload, skipped, args.strict)
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        for item in payload["diagnostics"]:
+            location = f" {item['path']}" if item.get("path") else ""
+            if item.get("line"):
+                location += f":{item['line']}"
+            print(f"[{str(item.get('severity', 'info')).upper()}] {item.get('code', '')}{location} - {item.get('message', '')}")
+        if skipped:
+            print(f"[提示] 已跳过 {len(skipped)} 条内置/扩展资源诊断；需要审查扩展资源时加 `--full`。")
+        status = "PASS" if code == 0 else "FAIL"
+        summary = payload["summary"]
+        print(f"{status}：{summary['errors']} 个错误，{summary['warnings']} 个警告；SKILL.md 共 {payload.get('metrics', {}).get('skill_md_lines', 0)} 行")
+    return code
 
 
 def cmd_build(args) -> int:
@@ -4648,8 +4702,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     validate = sub.add_parser("validate", help="用 oil-skill-creator 的校验器检查核心结构")
     validate.add_argument("target", help="工作流名或路径")
-    validate.add_argument("--strict", action="store_true", help="把警告也视为失败")
-    validate.add_argument("--universal", action="store_true", help="额外检查宿主品牌与宿主耦合，默认只提示适配")
+    validate.add_argument("--strict", action="store_true", help="把核心内容中的警告也视为失败")
+    validate.add_argument("--universal", action="store_true", help="额外检查宿主品牌与宿主耦合，并包含扩展资源")
+    validate.add_argument("--full", action="store_true", help="检查内置副本和扩展资源的全部诊断")
     validate.add_argument("--public", action="store_true", help="检查公开 README")
     validate.add_argument("--json", action="store_true", help="输出 JSON")
     validate.set_defaults(func=cmd_validate)

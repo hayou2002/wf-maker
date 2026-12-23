@@ -56,11 +56,12 @@ py -3 <wf-maker>/scripts/wf.py snapshot <工作流>             # 留一份旧�
 ```bash
 py -3 <wf-maker>/scripts/wf.py bump <工作流> --reason "改了什么" --write
 py -3 <wf-maker>/scripts/wf.py check <工作流>
-py -3 <wf-maker>/scripts/wf.py validate <工作流>              # 默认检查基础结构与安全问题
-py -3 <wf-maker>/scripts/wf.py validate <工作流> --universal   # 额外检查宿主耦合，只在需要时使用
+py -3 <wf-maker>/scripts/wf.py validate <工作流>              # 默认只验核心内容与安全问题
+py -3 <wf-maker>/scripts/wf.py validate <工作流> --full        # 连内置副本和扩展资源一起检查
+py -3 <wf-maker>/scripts/wf.py validate <工作流> --universal   # 全量检查并额外检查宿主耦合
 ```
 
-默认每次升一个修订号（+0.0.1），同时把原因追加到 `sources.json` 的 `history`。不按功能大小跳 `minor` / `major`；老用法失效时在 `history` 写 breaking 说明，发布时用 tag / Release 讲清楚。改完必须复验，只改完不验等于没改完。默认验证基础结构、核心内容和安全问题。宿主相关路径、局部 UI、参考资源和其他扩展能力由 Agent 按当前宿主复用、适配或跳过，默认只作提示。需要额外审查宿主耦合时，显式运行 `validate <工作流> --universal`，不把这类差异当成公共发布的默认阻断。
+默认每次升一个修订号（+0.0.1），同时把原因追加到 `sources.json` 的 `history`。不按功能大小跳 `minor` / `major`；老用法失效时在 `history` 写 breaking 说明，发布时用 tag / Release 讲清楚。改完必须复验，只改完不验等于没改完。默认验证基础结构、核心内容和安全问题，内置副本和扩展资源只记录提示，不把其内部问题升级成工作流阻断。宿主相关路径、局部 UI、参考资源和其他扩展能力由 Agent 按当前宿主复用、适配或跳过。需要审查扩展资源时显式运行 `validate <工作流> --full`，需要额外审查宿主耦合时运行 `validate <工作流> --universal`。
 
 维护收口跑 `wf.py check <工作流> --sync`：只读核对来源、版本 / commit / 摘要证据、已装文件漂移、内置副本和派生环境清单是否同步；旧登记缺摘要会报缺证据，不会自动重写摘要。`bump --write` 发现环境清单与登记不同步会先拒绝写入；先跑 `wf.py env <工作流>` 再 bump，不自动信任新摘要。
 
