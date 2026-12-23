@@ -1441,7 +1441,8 @@ def emit_portable_checker(wf_dir: Path, data: dict) -> Path:
                 f"{target} 已存在且不是 wf-maker 生成；先备份或改名，再跑 --emit。"
             )
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(portable_checker_source(), encoding="utf-8")
+    source = Path(__file__).with_name('wf_ready.py').read_text(encoding='utf8') if data.get('recipe') == 1 else portable_checker_source()
+    target.write_text(source, encoding="utf-8")
     try:
         os.chmod(target, 0o755)
     except OSError:
@@ -1454,7 +1455,7 @@ def emit_portable_checker(wf_dir: Path, data: dict) -> Path:
         "entry": "scripts/check_deps.py",
         "test": "",
         "target": "",
-        "last_verified": today(),
+        "last_verified": "" if data.get("recipe")==1 else today(),
     }
     scripts = data.setdefault("scripts", [])
     existing = next((item for item in scripts if item.get("entry") == payload["entry"]), None)
@@ -1549,6 +1550,9 @@ def refresh_versions(wf_dir, data, args, *, auto=False):
     """只记录观察结果。仓库提交、安装基线、最低版本和命令不随查询改写。"""
     from concurrent.futures import ThreadPoolExecutor
     from copy import deepcopy
+    if data.get('recipe') == 1:
+        import wf_ready
+        return wf_ready.refresh(wf_dir,data,args,auto)
     original = deepcopy(data)
     timeout = max(1, min(args.timeout, 20))
     entries = [(e, False) for e in data.get("sources", [])] + [(e, True) for e in data.get("system") or []]
@@ -1662,6 +1666,8 @@ def version_cell(entry, registered, installed=""):
 def cmd_deps(args) -> int:
     wf_dir = need_wf(args.workflow)
     data = load_sources(wf_dir)
+    if data.get('recipe') == 1 and (getattr(args,'status',False) or getattr(args,'record',None)) and (args.emit or getattr(args,'refresh',False)):
+        raise SystemExit('状态与证据操作不能同时生成脚本或刷新来源')
     if getattr(args, "refresh", False):
         if args.offline or args.fix or args.upgrade or args.bootstrap or args.emit or args.need:
             raise SystemExit("--refresh 请单独使用，可配合 --write、--timeout、--no-run、--json。")
@@ -1674,6 +1680,13 @@ def cmd_deps(args) -> int:
         data = load_sources(wf_dir)
         if not args.json:
             print(f"已生成独立检查器：{target}")
+    if data.get('recipe') == 1 or getattr(args,'status',False) or getattr(args,'record',None) or getattr(args,'full',False):
+        import wf_ready
+        try:
+            return wf_ready.run(wf_dir, data, args)
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     if args.bootstrap and not args.force:
         state = read_state(wf_dir)
         if (
@@ -1857,6 +1870,9 @@ def entry_bundle_problem(entry: dict) -> str:
 
 
 def render_env(wf_dir: Path, data: dict) -> tuple[str, list[str]]:
+    if data.get('recipe') == 1:
+        import wf_ready
+        return wf_ready.render(data)
     rows: list[str] = []
     plan: list[str] = []
     roots = discover_roots()
@@ -2164,6 +2180,7 @@ def cmd_new(args) -> int:
         "created": today(),
         "updated": today(),
         "schema": WF_SCHEMA,
+        "recipe": 1,
         "maker": "",
         "reviewed": "",
         "sources": [],
@@ -2248,7 +2265,7 @@ TODO：写清这期明确不做什么，防止范围膨胀。
 
 ## 维护与治理
 
-- 版本：每个维护批次只 +0.0.1，补丁号满 100 进次版本；用 `wf.py bump` 记录，只是调用本工作流做事、只读检查、刷新依赖基线都不升版。
+- 版本：从 0.0.1 起，只在上传 GitHub 前 +0.0.1（补丁号满 100 进次版本）；本地修改不升版，只记 history；只是调用本工作流做事、只读检查、刷新依赖基线都不升版。
 - 体检：每月 `audit`；每季度或每用 10 次跑 `usability` 并做三场试用；schema 落后或连续两次补同一处时按 wf-maker 的 `lifecycle.md` 翻新。
 - 记录：改动原因写进 `sources.json` 的 `history`，不抄 diff。
 
@@ -2435,7 +2452,10 @@ def cmd_link(args) -> int:
     entry = source_by_name(data, args.skill)
     repo = str(getattr(args, "repo", "") or "").strip()
     url = str(getattr(args, "url", "") or "").strip()
-    if args.provider:
+    if not repo and (url or getattr(args,"install",None)) and not args.provider:
+        mode, record = args.mode, None
+        source = dict(kind="url", root="shared", rel=args.skill)
+    elif args.provider:
         # 由插件提供、不在本机技能目录里的技能：只登记来源与用途，没有本地路径可对哈希。
         mode = "inline"
         source = {
@@ -2476,7 +2496,7 @@ def cmd_link(args) -> int:
         "mode": mode,
         "source": source,
         "recorded": today(),
-        "uses": args.uses or "",
+        "uses": args.uses or (entry or {}).get('uses', ''),
     }
     config = getattr(args, "config", None)
     if config:
@@ -2501,10 +2521,29 @@ def cmd_link(args) -> int:
             payload["files"] = files
         else:
             payload["file_count"] = len(files)
+    if data.get('recipe') == 1:
+        import wf_ready
+        for key in wf_ready.FIELDS:
+            value = getattr(args,key,None) or (entry or {}).get(key)
+            if value:
+                payload[key] = value
+        if payload.get('version_policy')=='pinned' and not source.get('version') and not source.get('commit') and entry and source.get('repo')==entry['source'].get('repo'):
+            source['version'] = entry['source'].get('version','')
+        normalized = wf_ready.normalize(payload)
+        problems = wf_ready.audit(dict(workflow=data.get('workflow'), sources=[payload],
+                                       core_routes=[args.skill] if args.skill in data.get('core_routes', []) else []))
+        if problems:
+            raise SystemExit('；'.join(problems))
+        for key in ('dependency','provider_type','version_policy'):
+            payload[key] = normalized[key]
+        if normalized['version_policy']=='latest':
+            for key in ('version','commit'):
+                source.pop(key,None)
+        payload.pop('config_status',None)
     dependency = str(getattr(args, "dependency", "") or "").strip()
-    if dependency:
+    if dependency and data.get('recipe')!=1:
         payload["dependency"] = dependency
-    elif entry is not None and entry.get("dependency"):
+    elif data.get('recipe')!=1 and entry is not None and entry.get("dependency"):
         payload["dependency"] = entry["dependency"]
     route_role = str(getattr(args, "route_role", "") or "").strip()
     if route_role:
@@ -2552,6 +2591,8 @@ def cmd_config(args) -> int:
     if args.where is not None:
         data["config_where"] = args.where
     if args.status is not None:
+        if data.get('recipe') == 1:
+            raise SystemExit('本机配置状态通过 deps --record 登记')
         data["config_status"] = args.status
     write_sources(wf_dir, data)
     refresh_env(wf_dir, quiet=True)
@@ -2591,6 +2632,8 @@ def cmd_source(args) -> int:
         source["version"] = args.version
         changed = True
     if args.private:
+        if data.get('recipe') == 1:
+            raise SystemExit('私人依赖请移到私人增量')
         source["private"] = True
         changed = True
     if args.public:
@@ -3309,6 +3352,10 @@ def dependency_sync_audit(
             flag(f"[同步] 来源缺失：{gap}")
         commit = str(source.get("commit") or "").strip()
         version = str(source.get("version") or "").strip()
+        if data.get('recipe') == 1 and not bundled:
+            if entry.get('version_policy')=='pinned' and not entry.get('pin_reason'):
+                flag(f'[同步] {name} 缺锁定原因')
+            continue
         if source.get("repo") and not commit and not version:
             flag(f"[同步] {name}：有 GitHub 仓库但缺 commit / version 证据，无法锁定上游。")
         problem = entry_bundle_problem(entry)
@@ -3367,7 +3414,7 @@ def dependency_sync_audit(
             flag(f"[同步] 系统依赖 {name}：缺安装方式或来源网址，其他人无法复现。")
         if not str(item.get("check") or "").strip():
             flag(f"[同步] 系统依赖 {name}：缺检查命令，无法验证是否装好。")
-        if not str(item.get("version") or "").strip():
+        if data.get('recipe') != 1 and not str(item.get("version") or "").strip():
             flag(f"[同步] 系统依赖 {name}：缺版本（version），无法判断是否过旧。")
     env_notes, env_blocking = environment_sync_notes(wf_dir, data)
     notes.extend(env_notes)
@@ -3445,6 +3492,14 @@ def cmd_check(args) -> int:
     for wf_dir in targets:
         data = load_sources(wf_dir)
         notes: list[str] = []
+        if data.get('recipe') == 1:
+            import wf_ready
+            try:
+                issues = wf_ready.audit(data)
+            except ValueError as exc:
+                issues = [str(exc)]
+            notes.extend(issues)
+            blocking += len(issues)
         for entry in ([] if getattr(args, "sync", False) else data["sources"]):
             name = entry.get("name", "")
             problem = entry_bundle_problem(entry)
@@ -3482,7 +3537,7 @@ def cmd_check(args) -> int:
                     notes.append(f"[提示] {name}：本机未安装，但已登记来源；用 `deps --fix` 安装。")
                 continue
             current, files = skill_digest(resolved)
-            if current != entry.get("digest"):
+            if current != entry.get("digest") and (entry.get('digest') or data.get('recipe') != 1):
                 changed, removed, added = diff_files(entry.get("files", {}), files)
                 detail = describe_diff(changed, removed, added)
                 notes.append(f"[更新] {name}：原技能已改动（{detail}），读一遍变更再决定工作流里哪几条要改。")
@@ -3511,6 +3566,11 @@ def cmd_check(args) -> int:
                 notes.append("[大纲] SKILL.md 里还没写清触发场景与边界。")
             if not (wf_dir / "references" / "environment.md").is_file():
                 notes.append("[大纲] 还没有环境清单，跑 `wf.py env`。")
+        meta = parse_frontmatter(read_text(wf_dir / 'SKILL.md') or '')
+        if 'route' in data and not str(data.get('route') or meta.get('route') or '').strip():
+            notes.append('[路由] 缺显式 route，预览会回退到描述；正式发行前补齐。')
+            if args.strict and data.get('schema') == WF_SCHEMA:
+                blocking += 1
         stage_notes, stage_gaps = check_stages(wf_dir)
         if args.strict:
             notes.extend(stage_notes)
@@ -4340,6 +4400,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="wf.py", description="工作流 Skill 的脚手架与维护工具")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser('assets', help='管理独立个人增量与锁定版本恢复，详见 assets -h')
+    sub.add_parser('share', help='扫描或按白名单导出，详见 share -h')
 
     sub.add_parser("roots", help="列出探测到的技能根目录").set_defaults(func=cmd_roots)
 
@@ -4411,6 +4473,8 @@ def build_parser() -> argparse.ArgumentParser:
     link.add_argument("--install", help="自定义安装命令；deps --fix 会用")
     link.add_argument("--version", "--source-version", dest="source_version", help="上游版本、tag 或提交")
     link.add_argument("--dependency", choices=["core", "conditional", "optional", "host", "private"], default="", help="依赖级别")
+    for field in ('version-policy','pin-reason','provider-type','when','verify','missing','permissions','handoff','return-to'):
+        link.add_argument('--'+field)
     link.add_argument("--route-role", help="路由或阶段职责，例如阶段分流、任务交接")
     link.add_argument("--private", action="store_true", help="私有依赖，不随工作流分发")
     link.set_defaults(func=cmd_link)
@@ -4465,6 +4529,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     deps = sub.add_parser("deps", help="依赖体检：缺失、版本、来源与最新版")
     deps.add_argument("workflow")
+    import wf_ready
+    wf_ready.options(deps)
     deps.add_argument("--offline", action="store_true", help="不联网查 GitHub 最新版")
     deps.add_argument("--fix", action="store_true", help="逐项确认后安装缺失依赖")
     deps.add_argument("--upgrade", action="store_true", help="配合 --fix，把可更新项也升级")
@@ -4603,13 +4669,26 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:1] == ['--json'] and raw[1:2] in (['assets'], ['share']):
+        raw = raw[1:] + (['--json'] if raw[1]=='share' else [])
+    if raw[:1] == ['assets']:
+        import wf_assets
+        return wf_assets.main(raw[1:])
+    if raw[:1] == ['share']:
+        import wf_share
+        return wf_share.main(raw[1:])
     if "--json" in raw[1:]:
         raw = ["--json"] + [arg for arg in raw if arg != "--json"]
     args = parser.parse_args(raw)
+    if '--json' in raw:
+        args.json = True
     try:
         return args.func(args)
     except SystemExit:
         raise
+    except (ValueError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         return 130
 

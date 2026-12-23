@@ -63,6 +63,21 @@
       "stop": "无"
     }
   ],
+  "_usage": "_stage_examples 仅作示范。把所需字段复制到 stages 中的同名阶段即可启用。routes 按首个匹配项执行，省略时顺序执行。",
+  "_stage_examples": {
+    "2 定位": {
+      "routes": [{"when":"路径已核实", "to":"3 成稿"}, {"when":"无读取权限", "to":"STOP"}],
+      "fallback": "缺索引工具时只读核对目录，无法核实则停止。"
+    },
+    "3 成稿": {
+      "tools": ["文档编辑器", "本地预览"],
+      "references": ["references/routing.md"],
+      "acceptance": "交给执行人核对草稿与目标路径，确认无重名。",
+      "revalidate": "路径变化时重新核对权限和重名。",
+      "routes": [{"when":"路径变化", "return_to":"2 定位"}, {"when":"草稿通过核对", "to":"4 执行"}]
+    },
+    "5 收尾": {"routes":[{"when":"回读一致", "to":"END"}]}
+  },
   "redlines": ["不覆盖原始文件", "不泄露凭据"],
   "constraints": [
     {
@@ -95,7 +110,8 @@
   "cases": [
     {"kind":"direct", "query":"把这份资料整理到指定位置", "expect":"回读目标文件并核对内容"},
     {"kind":"negative", "query":"只告诉我这份资料应该放哪儿", "expect":"给出建议，不写文件"},
-    {"kind":"handoff", "query":"已确认目录和文件名，按原约定整理", "expect":"复用已确认路径，遇到重名先停"}
+    {"kind":"handoff", "query":"草稿写好后目标目录变了", "expect":"返回定位，复核权限和重名后再交给执行人"},
+    {"kind":"failure", "query":"没有索引工具，目标目录也无读取权限", "expect":"尝试只读核对，无法确认则停止，不写文件"}
   ],
   "system": [],
   "dependencies": []
