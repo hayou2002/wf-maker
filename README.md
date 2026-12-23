@@ -6,7 +6,7 @@
 
 比如你每周都要整理一批资料。Maker 会先弄清楚你是想按目录归档，还是要给每条结论找到出处。前者要检查重名和误覆盖，后者要核对来源。明确验收标准后，再决定复用已有 Skill、写一个小脚本，还是创建完整工作流。
 
-**v0.0.11** · [安装](#安装) · [快速体验](#快速体验) · [配套助手](#给工作流配一个助手) · [查看示例规格](assets/workflow-spec.example.json) · [更新记录](references/changelog.md)
+**本地开发版** · [环境初始化与复验](references/readiness.md) · [安装](#安装) · [快速体验](#快速体验) · [配套助手](#给工作流配一个助手) · [查看示例规格](assets/workflow-spec.example.json) · [更新记录](references/changelog.md)
 
 ## 安装
 
@@ -14,7 +14,7 @@
 npx skills add hayou2002/wf-maker
 ```
 
-也可以使用本地交付的 `wf-maker-0.0.11.zip`，解压后把整个 `wf-maker/` 放进技能目录。命令行工具使用 Python 3。完整校验、快照和升版还需要 `oil-skill-creator`。
+本地开发版使用交付的工作流目录或压缩包，解压后把整个 `wf-maker/` 放进技能目录。命令行工具使用 Python 3。完整校验、快照和升版还需要 `oil-skill-creator`。
 
 ## 快速体验
 
@@ -46,7 +46,7 @@ Maker 在工作流里保留通用的 `references/templates/AGENTS.md`。正式�
 
 [查看助手创建与行为验收指南](references/agent-templates.md) · [查看工作流结构](references/workflow-format.md)
 
-## 0.0.9 新增能力
+## 旧版 0.0.9 行为（仅适用于未迁移配方）
 
 升版按需查新。`wf.py deps wf-xxx --refresh` 可预览，追加 `--write` 登记并生成清单。不会安装新版或改写依赖摘要。
 
@@ -73,7 +73,7 @@ wf-<名字>/
     playbook.md            默认：每阶段接手、步骤、交出、判据、停点
     evaluation.md          可选：触发、盲测、四层验证与评测证据
     stages/                可选：内容多时按阶段拆出细节
-    habits.md              个人注意事项与踩坑
+    habits.md              通用习惯与公开注意事项
     constraints.md         用户强调与不可绕过的执行约束
     environment.md         环境清单，由工具生成
     sops/                  可选：特定场景的细化 SOP
@@ -90,7 +90,7 @@ wf-<名字>/
 ```bash
 py -3 scripts/wf.py new wf-xxx --title "标题"
 py -3 scripts/wf.py build --spec assets/workflow-spec.example.json
-py -3 scripts/wf.py link wf-xxx oil-plan --uses "阶段 2：定档"
+py -3 scripts/wf.py link wf-xxx oil-plan --repo oil-oil/oil-dev-skills --subpath skills/oil-plan --dependency core --uses "阶段 2 定档" --verify "用样例生成带验收标准的方案" --missing "暂停完整规划"
 py -3 scripts/wf.py check wf-xxx --strict
 py -3 scripts/wf.py validate wf-xxx
 py -3 scripts/wf.py overlap wf-xxx          # 查和兄弟工作流抢不抢场景

@@ -64,41 +64,123 @@ def render_description(spec: dict) -> str:
     return f"当用户要{triggers}时使用：{summary}；不用于{exclusions}。"
 
 
+STAGE_NOTES = {
+    'tools': '专业工具', 'references': '参考资料', 'acceptance': '交接验收',
+    'fallback': '缺依赖时', 'revalidate': '失效后重验',
+}
+EXITS = {'END': '结束', 'STOP': '停止并报告'}
+
+
+def route_errors(stages, spec):
+    errors, required = [], set()
+    names = [s['name'] for s in stages]
+    explicit = any(s.get('routes') for s in stages)
+    if explicit and (len(set(names)) != len(names) or set(names) & EXITS.keys()):
+        errors.append('显式路由的阶段名须唯一，且不能用 END 或 STOP')
+    # 反向遍历，只有能抵达出口的环才允许重试。
+    parents = {name: [] for name in [*names, *EXITS]}
+    for i, stage in enumerate(stages):
+        name = names[i]
+        for key in STAGE_NOTES:
+            if key in stage:
+                required.add('failure' if key in ('fallback', 'revalidate') else 'handoff')
+                value = stage[key]
+                items = value if isinstance(value, list) else [value]
+                if not items or not all(isinstance(v, str) and v.strip() for v in items):
+                    errors.append(f'{name} 的 {key} 需要非空文本或文本数组')
+        routes = stage.get('routes', [])
+        if not isinstance(routes, list):
+            errors.append(f'{name} 的 routes 需要数组')
+            continue
+        if not routes:
+            parents[names[i + 1] if i + 1 < len(names) else 'END'].append(name)
+        for j, route in enumerate(routes):
+            label = f'{name} routes[{j}]'
+            if not isinstance(route, dict) or not isinstance(route.get('when'), str) or not route['when'].strip():
+                errors.append(f'{label} 缺少条件 when')
+                continue
+            keys = route.keys() & {'to', 'return_to'}
+            if len(keys) != 1:
+                errors.append(f'{label} 只可指定 to 或 return_to 之一')
+                continue
+            target = route[keys.pop()]
+            if not isinstance(target, str) or target not in parents or ('return_to' in route and target in EXITS):
+                errors.append(f'{label} 目标无效：{target}')
+                continue
+            parents[target].append(name)
+            if target not in EXITS:
+                required.add('handoff')
+            if target == 'STOP':
+                required.add('failure')
+    if explicit and not errors:
+        pending = list(EXITS)
+        while pending:
+            node = pending.pop()
+            pending.extend(parents.pop(node, []))
+        if parents:
+            errors.append('无出口循环或通往该循环的阶段：' + '、'.join(parents))
+    if required or 'cases' in spec:
+        from wf_review import case_errors
+        errors.extend(case_errors(spec.get('cases'), required=required))
+    return errors
+
+
+def recipe(spec):
+    """Dry run and real builds use the same public manifest."""
+    import wf_ready
+    data = dict(workflow=spec.get('name'), recipe=1, core_routes=spec.get('core_routes', []),
+                system=spec.get('system') or [], sources=[])
+    for d in spec.get('dependencies') or []:
+        name = str(d.get('name') or '').strip()
+        if not name or d.get('dependency') not in wf_ready.LEVELS or d.get('private'):
+            raise ValueError('请明确公共依赖名称和等级 core / conditional / optional '+name)
+        source = {k:d[k] for k in ('repo','subpath','url','install','version','provider') if d.get(k)}
+        source.update(kind='plugin' if d.get('provider') else 'github' if d.get('repo') else 'url', root='shared', rel=name)
+        item = dict(name=name, mode='inline' if d.get('provider') else 'reference', source=source,
+                    recorded=today(), uses=d.get('uses',''))
+        for key in (*wf_ready.FIELDS,'config'):
+            if d.get(key):
+                item[key] = d[key]
+        normalized = wf_ready.normalize(item)
+        item.update(provider_type=normalized['provider_type'],version_policy=normalized['version_policy'])
+        if item['version_policy']=='latest':
+            source.pop('version',None)
+        data['sources'].append(item)
+    return data
+
+
 def validate_spec(spec: dict) -> list[str]:
     errors: list[str] = []
-    if 'cases' in spec:
-        from wf_review import case_errors
-        errors.extend(case_errors(spec['cases']))
     name = str(spec.get("name") or "")
     if not NAME_RE.fullmatch(name):
         errors.append("name 必须是小写 kebab-case 的 wf- 名称")
     if not str(spec.get("title") or "").strip():
         errors.append("缺少 title")
     stages = spec.get("stages") or []
-    if not 5 <= len(stages) <= 9:
-        errors.append("stages 需要 5–9 个阶段")
+    if not isinstance(stages, list) or not stages:
+        return errors + ['stages 需要至少一个阶段']
     for index, stage in enumerate(stages, 1):
+        if not isinstance(stage, dict) or not isinstance(stage.get('name'), str) or not stage['name'].strip():
+            return errors + [f'阶段 {index} 缺少有效 name']
         missing = [key for key in REQUIRED_STAGE_KEYS if not stage.get(key)]
         if missing:
             errors.append(f"阶段 {index} 缺少：{', '.join(missing)}")
+    errors.extend(route_errors(stages, spec))
     for index, script in enumerate(spec.get("scripts") or [], 1):
         if not script.get("name"):
             errors.append(f"脚本 {index} 缺少 name")
         if not script.get("purpose"):
             errors.append(f"脚本 {index} 缺少 purpose")
-    for index, dependency in enumerate(spec.get("dependencies") or [], 1):
-        name = str(dependency.get("name") or "").strip()
-        if not name:
-            errors.append(f"依赖 {index} 缺少 name")
-            continue
-        level = str(dependency.get("dependency") or "optional")
-        if level not in {"core", "conditional", "optional", "host", "private"}:
-            errors.append(f"依赖 {name} 的 dependency 需要是 core / conditional / optional / host / private")
-        if not any(dependency.get(key) for key in ("repo", "url", "install", "private", "provider")):
-            errors.append(
-                f"依赖 {name} 缺少来源：写 repo / url / install，"
-                "本机私有依赖就标 private: true。"
-            )
+    import wf_ready
+    try:
+        manifest = recipe(spec)
+        errors.extend(wf_ready.audit(manifest))
+        for item in manifest['sources']:
+            src = item['source']
+            if not any(src.get(k) for k in ('repo','url','install','provider')):
+                errors.append(f"依赖 {item['name']} 缺少来源，宿主能力填 provider")
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        errors.append(f'依赖登记无效 {exc}')
     for index, item in enumerate(spec.get("system") or [], 1):
         name = str(item.get("name") or "").strip()
         if not name:
@@ -189,8 +271,9 @@ def render_skill_md(spec: dict) -> str:
             "",
             "直接调用按原始需求开始。收到上游交接时复用已确认的有效信息，只复查冲突与缺口，保留本流程的验收与授权要求。",
             "",
-            "- 第一次用：有 `scripts/check_deps.py` 就跑 `py -3 scripts/check_deps.py --bootstrap`；缺的按提示安装。",
-            "- 以后：不主动全量检查；某一步真正用到依赖却发现没有时，跑 `py -3 scripts/check_deps.py --need 依赖名`。",
+            "- 首次按 [环境配方](references/environment.md) 运行 `py -3 scripts/check_deps.py --bootstrap`。完整初始化加 `--full`。按配方实测并登记证据，核心未通过时说明可用范围。",
+            "- 核心技能安装后按步骤调用。涉及关联工作流时，交接目标、证据和授权范围，按环境配方约定的位置返回。复用有效结果，避免反向重复派单。",
+            "- 命中条件分支时运行 `py -3 scripts/check_deps.py --need 依赖名`。更新后用 `--status` 复查失效项。",
             "- 没有 `scripts/check_deps.py` 时，按 [environment.md](references/environment.md) 手动安装。",
             "",
             "## 阶段",
@@ -201,6 +284,8 @@ def render_skill_md(spec: dict) -> str:
     )
     for stage in stages:
         lines.append(f"| {stage['name']} | {stage['what']} | {stage['skill']} | {stage['output']} |")
+    if any(s.get('routes') for s in stages):
+        lines.extend(['', '有条件交接的阶段按 [详细步骤](references/playbook.md) 首个匹配项走，无匹配则暂停核实。其余阶段按表顺序执行。'])
     lines.extend(["", "## 停点", ""])
     stop_lines = [f"- {stage['name']}：{stage['stop']}" for stage in stages if stage["stop"] != "无"]
     lines.extend(stop_lines or ["- 无额外停点。"])
@@ -275,9 +360,16 @@ def render_playbook(spec: dict) -> str:
                 f"- 交出：{stage['deliver']}",
                 f"- 判据：{stage['criteria']}",
                 f"- 停点：{stage['stop']}",
-                "",
             ]
         )
+        for key, label in STAGE_NOTES.items():
+            if key in stage:
+                lines.append(f"- {label}：{'；'.join(as_list(stage[key]))}")
+        for route in stage.get('routes', []):
+            target = route.get('to', route.get('return_to'))
+            action = '返回' if 'return_to' in route else '交给'
+            lines.append(f"- 若{route['when']} → {EXITS.get(target, action + target)}")
+        lines.append('')
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -366,35 +458,8 @@ def write_spec(spec: dict, root: Path) -> Path:
         encoding="utf-8",
     )
     (target / "README.md").write_text(render_readme(spec), encoding="utf-8")
-    sources = {
-        "workflow": spec["name"],
-        "title": spec["title"],
-        "route": spec.get("route", ""),
-        "status": "draft",
-        "created": today(),
-        "updated": today(),
-        "schema": WORKFLOW_SCHEMA,
-        "maker": "",
-        "reviewed": "",
-        "system": spec.get("system") or [],
-        "sources": [],
-    }
-    for dependency in spec.get("dependencies") or []:
-        item = {
-            "name": dependency["name"],
-            "mode": "inline" if dependency.get("provider") else "reference",
-            "source": {
-                key: dependency[key]
-                for key in ("repo", "subpath", "url", "install", "version", "provider", "private")
-                if dependency.get(key)
-            },
-            "recorded": today(),
-            "uses": dependency.get("uses", ""),
-            "dependency": dependency.get("dependency", "optional"),
-        }
-        if dependency.get("route_role"):
-            item["route_role"] = dependency["route_role"]
-        sources["sources"].append(item)
+    sources = dict(recipe(spec), title=spec['title'], route=spec.get('route', ''), status='draft',
+                   created=today(), updated=today(), schema=WORKFLOW_SCHEMA, maker='', reviewed='')
     (target / "sources.json").write_text(json.dumps(sources, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if 'cases' in spec:
         cases = [dict(kind=c['kind'], query=c['query'], expect=c['expect'], status='BLOCKED', evidence='') for c in spec['cases']]
@@ -439,6 +504,8 @@ def main() -> int:
             print(f"- {error}", file=sys.stderr)
         return 1
     root = Path(args.root) if args.root else Path.home() / ".agents" / "skills"
+    if len(spec['stages']) > 9:
+        print('建议：阶段超过 9 个，可合并相近步骤或拆分工作流。', file=sys.stderr)
     if args.dry_run:
         result = {
             "dry_run": True,
@@ -448,6 +515,8 @@ def main() -> int:
         }
         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else result)
         return 0
+    if args.route_write and args.skip_checks:
+        parser.error('写入路由前须完成校验')
     target = write_spec(spec, root)
     wf = Path(__file__).with_name("wf.py")
     from wf_script import create_script
@@ -465,33 +534,19 @@ def main() -> int:
             )
         )
     try:
-        from wf import emit_portable_checker, load_sources
-
+        from wf import emit_portable_checker, load_sources, refresh_env
         emit_portable_checker(target, load_sources(target))
+        refresh_env(target, quiet=True)
     except Exception as exc:
-        print(f"[注意] 独立检查器没生成：{exc}", file=sys.stderr)
+        print(f"独立检查器生成失败：{exc}", file=sys.stderr)
+        return 1
     checks = []
     if not args.skip_checks:
-        checks.append(("env", run_cmd([sys.executable, str(wf), "env", str(target)])))
-        for dependency in spec.get("dependencies") or []:
-            cmd = [sys.executable, str(wf), "link", str(target), dependency["name"], "--uses", dependency["uses"]]
-            if dependency.get("provider"):
-                cmd += ["--provider", dependency["provider"]]
-            for flag, key in (
-                ("--repo", "repo"),
-                ("--subpath", "subpath"),
-                ("--url", "url"),
-                ("--install", "install"),
-                ("--version", "version"),
-            ):
-                if dependency.get(key):
-                    cmd += [flag, str(dependency[key])]
-            if dependency.get("private"):
-                cmd.append("--private")
-            checks.append((f"link:{dependency['name']}", run_cmd(cmd)))
+        # write_spec 已一次登记所有来源。此处只核对生成物，不逐项重写。
+        checks.append(('portable', run_cmd([sys.executable, str(wf), 'deps', str(target), '--portable', '--offline', '--quiet'])))
         checks.append(("check", run_cmd([sys.executable, str(wf), "check", str(target), "--strict"])))
         checks.append(("validate", run_cmd([sys.executable, str(wf), "validate", str(target)])))
-    if args.route_write:
+    if args.route_write and not args.skip_checks and all(code == 0 for _, (code, _, _) in checks):
         checks.append(("route", run_cmd([sys.executable, str(wf), "route", "--write", args.route_write])))
     failed = [name for name, (code, _, _) in checks if code != 0]
     payload = {

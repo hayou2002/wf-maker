@@ -36,9 +36,9 @@ def impact(target, records):
             'scope': '仅登记引用。另查模板生成物、宿主入口、AGENTS.md 和未登记调用。'}
 
 
-def case_errors(cases, root=None):
+def case_errors(cases, root=None, *, required=()):
     if not isinstance(cases, list) or not cases:
-        return ['cases 需要非空数组']
+        return ['cases 需要非空数组', *(f'缺 {k} 案例' for k in sorted(required))]
     errors, kinds = [], set()
     for i, item in enumerate(cases, 1):
         if not isinstance(item, dict) or item.get('kind') not in ('direct','negative','handoff','failure'):
@@ -62,6 +62,6 @@ def case_errors(cases, root=None):
                 raise ValueError('需要独立、非空的证据文件')
         except (OSError, RuntimeError, ValueError) as exc:
             errors.append(f'案例 {i} 证据无效：{exc}')
-    for kind in sorted({'direct', 'negative'} - kinds):
+    for kind in sorted({'direct', 'negative'}.union(required) - kinds):
         errors.append(f'缺 {kind} 案例')
     return errors
