@@ -28,7 +28,7 @@ metadata:
 
 ## 先做架构判断
 
-Maker 负责工作流架构。创建或翻新前先读 [架构取舍](references/fusion-rules.md)，用实际任务决定直接办理、工具化、改旧或新建。领域陌生或跨专业时，先查 [Pathfinder 原版索引](assets/pathfinder/INDEX.md)，按需读领域指南。与用户讨论目标、关键取舍和可观察结果，沿用大纲确认，不另加关卡。
+Maker 负责工作流架构。创建或翻新前先读 [架构取舍](references/fusion-rules.md) 和 [双阶段参考设计](references/reference-design.md)，分别处理创建期参考与运行期参考。用实际任务决定直接办理、工具化、改旧或新建。领域陌生或跨专业时，先查 [Pathfinder 原版索引](assets/pathfinder/INDEX.md)，按需读领域指南。与用户讨论目标、关键取舍和可观察结果，沿用大纲确认，不另加关卡。
 
 ## 开工前：先查重
 
@@ -46,7 +46,7 @@ py -3 scripts/wf.py overlap wf-xxx
 - 两个工作流会抢同一句话：只留一个主入口，另一个写进备注或收窄触发词。
 - 描述改过就先跑 `trigger`，不要等真实任务里才发现抢场景。
 
-工作流只写调度和交接：什么时候派谁、交出什么、怎么验收；角色专属的完整执行规范放对应子 Agent 配置或技能本体，不在每次任务包里重复。公共 `environment.md` 是工作流的通用运行配方，私人资产只保存环境增量，不复制或替代公共配方。
+工作流只写调度和交接：什么时候派谁、交出什么、怎么验收；角色专属的完整执行规范放对应子 Agent 配置或技能本体，不在每次任务包里重复。工作流还要写清自己的运行时参考入口、触发条件、使用方式和降级路径。公共 `environment.md` 是工作流的通用运行配方，私人资产只保存环境增量，不复制或替代公共配方。
 
 需要配套助手时读[内置 Agent 提示词模板与正式助手](references/agent-templates.md)。按直接使用和协作使用区分职责，协作时默认规划，授权后定点处理难题。正式助手与模板分别验收。
 
@@ -59,8 +59,6 @@ py -3 scripts/wf.py overlap wf-xxx
 ## 能力分工
 
 先找出工作流靠哪些方法、工具或专业技能完成任务。按[四类职责](references/readiness.md)组织核心专业能力、专项专业能力、关联工作流和可选增强。只列实际用到的部分。保留原有专业方法与质量标准，合并重复调度。降低核心等级或移除前，写清谁承接，并用原任务验证。
-
-先把基础路由和核心内容写清楚。宿主相关 UI、脚本、路径、参考库和局部适配属于扩展层，允许 Agent 按当前宿主复用、调整或跳过，不要求工作流预先适配所有环境。核心层缺失、核心规则冲突、无法加载或安全风险仍按硬阻断处理。扩展层的适配状态要如实记录，但默认只提示，不因宿主差异阻止工作流使用或公共发布。内置参考库按扩展资源处理，默认验证工作流核心，不把参考库内部的字段命名、重复段落或宿主路径升级成工作流阻断。
 
 ## 创建：轻量
 
@@ -115,8 +113,8 @@ py -3 scripts/wf.py overlap wf-xxx
 - C2 删除、覆盖、发布、改全局 `AGENTS.md`：先说明影响再动手。
 - C3 密钥值不进工作流、清单、对话或日志。
 - C4 技能正文不抄进工作流，只登记引用；内置只做快照。
-- C5 依赖必须可复现：来源、版本、安装、检查写全；无公开来源优先内置并清私人信息；只写本机路径不算。宿主相关依赖可以保留适配信息，不要求所有宿主共用同一实现。
-- C6 缺依赖先装再开工：首次 `--bootstrap` 全量探测；之后用到发现缺失再 `--need`，装好复查通过再继续。可选或宿主相关能力缺失时，按工作流的降级路径继续，并报告实际未使用部分。内置参考库默认只作为扩展提示，只有用户要求审查扩展资源时才做全量检查。
+- C5 依赖必须可复现：来源、版本、安装、检查写全；无公开来源优先内置并清私人信息；只写本机路径不算。
+- C6 缺依赖先装再开工：首次 `--bootstrap` 全量探测；之后用到发现缺失再 `--need`，装好复查通过再继续。
 - C7 依赖级别必须明确：`core` 缺失阻塞完整工作流，`conditional` 只在命中路径时阻塞，`optional` 允许降级，`provider_type` 单列提供方式，私人增量不进公共包。
 - C8 环境状态必须区分已安装、已配置和已验证。只登记来源或看到文件存在，不能证明工作流已经完整可用。
 
@@ -134,7 +132,7 @@ py -3 scripts/wf.py overlap wf-xxx
 
 ## 资源导航
 
-**创建与结构**：[Agent 模板](references/agent-templates.md) · [workflow-format.md](references/workflow-format.md) · [fusion-rules.md](references/fusion-rules.md) · [writing.md](references/writing.md) · [reference-libraries.md](references/reference-libraries.md) · [file-governance.md](references/file-governance.md)
+**创建与结构**：[Agent 模板](references/agent-templates.md) · [workflow-format.md](references/workflow-format.md) · [fusion-rules.md](references/fusion-rules.md) · [writing.md](references/writing.md) · [reference-libraries.md](references/reference-libraries.md) · [双阶段参考设计](references/reference-design.md) · [file-governance.md](references/file-governance.md)
 
 **评估与维护**：[evaluation.md](references/evaluation.md) · [maintenance.md](references/maintenance.md) · [usability.md](references/usability.md) · [lifecycle.md](references/lifecycle.md) · [governance.md](references/governance.md)
 
