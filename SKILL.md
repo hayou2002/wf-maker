@@ -3,7 +3,7 @@ name: wf-maker
 description: "创建、审计、翻新、迁移、恢复私人工作流资产、分享前检查或退役 wf- 工作流时先走这条：管理依赖、验证与回滚。用户说「做成工作流」「整理成一套流程」「更新/检查某个工作流」「工作流体检/清理」「这个技能能不能删/改名」，或直接打 wf- 时使用。不用于执行工作流业务；单个 Skill 建设交给 oil-skill-creator。"
 license: MIT
 metadata:
-  version: "0.0.15"
+  version: "0.0.16"
 ---
 
 # wf-maker
@@ -15,6 +15,10 @@ metadata:
 ## 第一次用
 
 在 wf-maker 目录跑 `py -3 scripts/wf.py roots`；运行只依赖 Python 3。`validate` / `snapshot` / `bump` 复用 `oil-skill-creator`，没装时只做创建与 `check`，并明确告诉用户哪一步没跑。改完先确认新会话读到了新版本。
+
+## 系统骨架
+
+整合或审计多个工作流时，先读[系统骨架与专业特性地图](references/system-spine.md)。它规定共享接口的唯一所有者和不可压平的专业核心。普通业务任务不进入 Maker 热路径，Maker 只负责工作流资产的创建、维护、审计和回滚。
 
 ## 选路径
 
@@ -29,6 +33,10 @@ metadata:
 ## 先做架构判断
 
 Maker 负责工作流架构。创建或翻新前先读 [架构取舍](references/fusion-rules.md) 和 [双阶段参考设计](references/reference-design.md)，分别处理创建期参考与运行期参考。用实际任务决定直接办理、工具化、改旧或新建。领域陌生或跨专业时，先查 [Pathfinder 原版索引](assets/pathfinder/INDEX.md)，按需读领域指南。与用户讨论目标、关键取舍和可观察结果，沿用大纲确认，不另加关卡。
+
+## 工作流优化契约
+
+翻新已有工作流时，先按[工作流优化契约](references/optimization-contract.md)记录改前样本、根因层、预期行为、证据、反例和恢复路径。每条改动都要回答“它改变了哪个可观察行为”，不能只增加原则或改写措辞。能由测试、脚本、类型、结构或状态归属稳定阻止的问题，优先上移到这些层。工作流正文只保留领域判断、调度、交接和无法机械化的停点。改完按 L0→L1→L2→L3 验证，最后记录错误上移建议和是否值得长期保留。
 
 ## 开工前：先查重
 
@@ -134,7 +142,7 @@ py -3 scripts/wf.py overlap wf-xxx
 
 **创建与结构**：[Agent 模板](references/agent-templates.md) · [workflow-format.md](references/workflow-format.md) · [fusion-rules.md](references/fusion-rules.md) · [writing.md](references/writing.md) · [reference-libraries.md](references/reference-libraries.md) · [双阶段参考设计](references/reference-design.md) · [file-governance.md](references/file-governance.md)
 
-**评估与维护**：[evaluation.md](references/evaluation.md) · [maintenance.md](references/maintenance.md) · [usability.md](references/usability.md) · [lifecycle.md](references/lifecycle.md) · [governance.md](references/governance.md)
+**评估与维护**：[evaluation.md](references/evaluation.md) · [maintenance.md](references/maintenance.md) · [optimization-contract.md](references/optimization-contract.md) · [system-spine.md](references/system-spine.md) · [regression-scenarios.md](references/regression-scenarios.md) · [usability.md](references/usability.md) · [lifecycle.md](references/lifecycle.md) · [governance.md](references/governance.md)
 
 **来源、依赖与记录**：[sources.md](references/sources.md) · [dependencies.md](references/dependencies.md) · [constraints.md](references/constraints.md) · [changelog.md](references/changelog.md)
 

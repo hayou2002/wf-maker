@@ -32,7 +32,7 @@
 
 ## 更新内容与验证
 
-先按 [evaluation.md](evaluation.md) 做内容质量、重叠、触发和 L0–L3 验证；确认要改，再回到「改工作流」。
+先按 [evaluation.md](evaluation.md) 做内容质量、重叠、触发和 L0–L3 验证；确认要改，再回到「改工作流」。实质优化还要填写[工作流优化契约](optimization-contract.md)，把改前失败、根因层、预期行为、反例、证据和恢复路径放在同一处。没有改前样本时，结论只能标为未验证。
 
 ## 改工作流
 
@@ -41,6 +41,10 @@
 更新内置 Pathfinder 时先备份 Maker，查上游许可和变更，在工作副本中从同一审核过的 Git 提交按原始字节整体替换 assets/pathfinder 下的 INDEX.md（上游 SKILL.md 只改文件名以免嵌套注册）、LICENSE 与 domains/，不混入旧文件。逐一比对 git show 原件，再重建同级 pathfinder.lock.json 的 source、commit、files（相对路径到 SHA-256）。复查索引和跨领域引用，运行自检和真实样例后再切换。独立安装的 Pathfinder 不会自动覆盖这份快照。
 
 流程本身要动（加步骤、换技能、补判据）时，按这个顺序，不要直接上手改：
+
+1. 先从优化契约中选出最早且能改变结果的根因层。能用测试、脚本、类型、结构或状态归属解决的，先在该层设计最小改动。只有调度、专业判断或无法机械化的停点才进入工作流正文。
+2. 为每条改动写出预期行为、成功证据、关键反例和恢复路径。未能写清这四项时，停在设计阶段。
+3. 再执行下面的快照、修改和验证流程。
 
 ```bash
 py -3 <wf-maker>/scripts/wf.py snapshot <工作流> --dry-run   # 先看快照计划
@@ -56,12 +60,10 @@ py -3 <wf-maker>/scripts/wf.py snapshot <工作流>             # 留一份旧�
 ```bash
 py -3 <wf-maker>/scripts/wf.py bump <工作流> --reason "改了什么" --write
 py -3 <wf-maker>/scripts/wf.py check <工作流>
-py -3 <wf-maker>/scripts/wf.py validate <工作流>              # 默认只验核心内容与安全问题
-py -3 <wf-maker>/scripts/wf.py validate <工作流> --full        # 连内置副本和扩展资源一起检查
-py -3 <wf-maker>/scripts/wf.py validate <工作流> --universal   # 全量检查并额外检查宿主耦合
+py -3 <wf-maker>/scripts/wf.py validate <工作流>
 ```
 
-默认每次升一个修订号（+0.0.1），同时把原因追加到 `sources.json` 的 `history`。不按功能大小跳 `minor` / `major`；老用法失效时在 `history` 写 breaking 说明，发布时用 tag / Release 讲清楚。改完必须复验，只改完不验等于没改完。默认验证基础结构、核心内容和安全问题，内置副本和扩展资源只记录提示，不把其内部问题升级成工作流阻断。宿主相关路径、局部 UI、参考资源和其他扩展能力由 Agent 按当前宿主复用、适配或跳过。需要审查扩展资源时显式运行 `validate <工作流> --full`，需要额外审查宿主耦合时运行 `validate <工作流> --universal`。
+默认每次升一个修订号（+0.0.1），同时把原因追加到 `sources.json` 的 `history`。不按功能大小跳 `minor` / `major`；老用法失效时在 `history` 写 breaking 说明，发布时用 tag / Release 讲清楚。改完必须复验，只改完不验等于没改完。
 
 维护收口跑 `wf.py check <工作流> --sync`：只读核对来源、版本 / commit / 摘要证据、已装文件漂移、内置副本和派生环境清单是否同步；旧登记缺摘要会报缺证据，不会自动重写摘要。`bump --write` 发现环境清单与登记不同步会先拒绝写入；先跑 `wf.py env <工作流>` 再 bump，不自动信任新摘要。
 
