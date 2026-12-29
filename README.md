@@ -1,6 +1,6 @@
 # wf-maker
 
-![wf-maker 将真实任务整理为工作流，配套助手可直接交付或受委派出方案](assets/readme/hero.svg)
+![wf-maker：小猫发明工坊，把零散的步骤连成工作流](assets/readme/hero.webp)
 
 **把反复要做的事，整理成 Agent 能独立执行、你能验收的工作流。**
 
